@@ -12,6 +12,11 @@ pub enum Run {
 		current_split: usize,
 		split_base_score: i32,
 	},
+	Residual {
+		difficulty: Gamemode,
+		splits: Vec<SplitData>,
+		score: i32,
+	},
 }
 
 impl Run {
@@ -19,6 +24,7 @@ impl Run {
 		match *self {
 			Run::Inactive => None,
 			Run::Active { score, .. } => Some(score),
+			Run::Residual { score, .. } => Some(score),
 		}
 	}
 
@@ -26,6 +32,7 @@ impl Run {
 		match self {
 			Run::Inactive => Err(ZeroError::RunInactive),
 			Run::Active { splits, .. } => Ok(splits.iter().map(|x| x.score).collect()),
+			Run::Residual { splits, .. } => Ok(splits.iter().map(|x| x.score).collect()),
 		}
 	}
 
@@ -33,9 +40,11 @@ impl Run {
 		match self {
 			Run::Inactive => Err(ZeroError::RunInactive),
 			Run::Active { splits, .. } => Ok(splits.iter().map(|&s| s).collect()),
+			Run::Residual { splits, .. } => Ok(splits.iter().map(|&s| s).collect()),
 		}
 	}
 
+	/// Start a new run with the difficulty of the frame
 	pub fn start(&mut self, frame: FrameData) {
 		let mode = frame.difficulty.into();
 		*self = Self::Active {
@@ -47,10 +56,32 @@ impl Run {
 		};
 	}
 
-	pub fn stop(&mut self) {
+	/// End the run; turning an active run into a residual
+	pub fn end(&mut self) {
+		*self = match self {
+			Run::Inactive => Run::Inactive,
+			Run::Active {
+				difficulty,
+				splits,
+				score,
+				..
+			} => Run::Residual {
+				difficulty: *difficulty,
+				splits: splits.clone(),
+				score: *score,
+			},
+			Run::Residual { .. } => Run::Inactive,
+		}
+	}
+
+	/// Abruptly cancel the run with no closing behavior. This destroys the data from the run.
+	/// Use Zerosplitter::end_run() to write data to the database
+	pub fn deactivate(&mut self) {
 		*self = Self::Inactive
 	}
 
+	/// Reset the data of the run while keeping its inactive/active status.
+	/// Deactivates a residual run
 	pub fn reset(&mut self) {
 		*self = match *self {
 			Run::Inactive => Run::Inactive,
@@ -61,9 +92,11 @@ impl Run {
 				current_split: 0,
 				split_base_score: 0,
 			},
+			Run::Residual { .. } => Run::Inactive,
 		}
 	}
 
+	/// Integrate the data from the frame into the Run data.
 	pub fn update(&mut self, frame: FrameData) -> Result<(), ZeroError> {
 		if let Self::Active {
 			difficulty,
@@ -137,6 +170,7 @@ impl Run {
 		match self {
 			Run::Inactive => Err(ZeroError::RunInactive),
 			Run::Active { current_split, .. } => Ok(*current_split),
+			Run::Residual { difficulty, .. } => Ok(difficulty.splits() + 1),
 		}
 	}
 
@@ -144,6 +178,7 @@ impl Run {
 		match self {
 			Run::Inactive => false,
 			Run::Active { .. } => true,
+			Run::Residual { .. } => false,
 		}
 	}
 }

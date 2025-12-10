@@ -139,7 +139,7 @@ impl ZeroSplitter {
 	}
 
 	fn save_splits(&mut self) {
-		if self.run.is_active() && self.run.scores().unwrap().iter().sum::<i32>() > 0 {
+		if self.run.is_active() && self.run.scores().unwrap()[0] > 0 {
 			debug!("Saving splits");
 
 			if let Err(err) = self.db.insert_run(&self.categories, &self.run) {
@@ -149,6 +149,9 @@ impl ZeroSplitter {
 	}
 
 	fn update_frame(&mut self, frame: FrameData) {
+		if self.run.is_active() && frame.is_menu() {
+			self.end_run();
+		}
 		// Difficulty is ZR-speak for gamemode
 		if frame.difficulty == 0 {
 			self.update_greenorange(frame);
@@ -196,6 +199,7 @@ impl ZeroSplitter {
 			self.run.update(frame).unwrap();
 		} else {
 			// End the run if we're back on the menu
+			// TODO make certain this is unreachable?
 			self.end_run();
 		}
 	}
@@ -251,6 +255,7 @@ impl ZeroSplitter {
 			self.run.update(frame).unwrap();
 		} else if frame.is_menu() {
 			// End the run if we're back on the menu
+			// TODO make certain this is unreachable?
 			self.end_run();
 		}
 	}
@@ -262,7 +267,7 @@ impl ZeroSplitter {
 
 	fn end_run(&mut self) {
 		self.save_splits();
-		self.run.stop()
+		self.run.end();
 	}
 }
 

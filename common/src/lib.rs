@@ -17,6 +17,8 @@ pub struct FrameData {
 	pub multiplier_one: u32,
 	pub dynamic_rank: f32,
 	pub pattern_rank: f32,
+	pub stage_current: u8,
+	pub padding: u8,
 }
 
 impl FrameData {
