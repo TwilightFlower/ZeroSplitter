@@ -36,7 +36,7 @@ macro_rules! transaction {
 	}};
 }
 
-const CURRENT_SCHEMA_VERSION: i32 = 4;
+const CURRENT_SCHEMA_VERSION: i32 = 5;
 
 impl Database {
 	pub fn init() -> Result<Self> {
@@ -176,8 +176,8 @@ impl Database {
 			for (num, &split) in run.splits().unwrap().iter().take_while(|&&s| s.score > 0).enumerate() {
 				let final_split = num == run.current_split().unwrap();
 				self.conn.execute(
-					"INSERT INTO splits (id, split_num, score, hits, mult, run_id, final, pattern_rank, dynamic_rank) VALUES(NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-					params![num, split.score, 0, split.mult, run_id, final_split, split.pattern_rank, split.dynamic_rank],
+					"INSERT INTO splits (id, split_num, score, hits, mult, run_id, final, pattern_rank, dynamic_rank, time_frames, time_bonus, time_coldframes) VALUES(NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+					params![num, split.score, 0, split.mult, run_id, final_split, split.pattern_rank, split.dynamic_rank, split.time_frames, split.time_bonus, split.coldframes],
 				)?;
 			}
 
@@ -263,6 +263,10 @@ impl Database {
 						self.migrate3to4()?;
 						current_schema = 4
 					}
+					4 => {
+						self.migrate4to5()?;
+						current_schema = 5
+					}
 					_ => Err(rusqlite::Error::InvalidQuery)?,
 				};
 			}
@@ -304,6 +308,16 @@ impl Database {
 		println!("Migrating schema 3 to 4...");
 		self.conn.pragma_update(Some("main"), "user_version", 4)?;
 		self.conn.execute("ALTER TABLE runs ADD COLUMN imported BOOLEAN", ())
+	}
+
+	fn migrate4to5(&self) -> Result<()> {
+		println!("Migrating schema 4 to 5...");
+		self.conn.pragma_update(Some("main"), "user_version", 5)?;
+		self.conn.execute_batch(
+			"ALTER TABLE splits ADD COLUMN time_frames INTEGER;
+		ALTER TABLE splits ADD COLUMN time_bonus INTEGER;
+		ALTER TABLE splits ADD COLUMN time_coldframes INTEGER;",
+		)
 	}
 
 	pub fn import_run(&self, splits: Vec<i32>, category_name: &String) -> Result<()> {

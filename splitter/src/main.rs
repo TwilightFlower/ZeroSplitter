@@ -196,7 +196,7 @@ impl ZeroSplitter {
 			}
 
 			// Update run and split scores
-			self.run.update(frame).unwrap();
+			self.run.store_end_of_split(frame).unwrap();
 		} else {
 			// End the run if we're back on the menu
 			// TODO make certain this is unreachable?
@@ -239,6 +239,8 @@ impl ZeroSplitter {
 		if !frame.is_menu() && !(self.run == Run::Inactive) {
 			// Split if necessary; score requirement prevents spurious splits after a reset
 			if frame.timer_wave == 0 && self.last_frame.timer_wave != 0 && frame.total_score() > 0 {
+				// get time from right before it resets
+				self.run.store_time(self.last_frame).unwrap();
 				self.split_delay = Some(SPLIT_DELAY_FRAMES);
 			}
 
@@ -252,7 +254,7 @@ impl ZeroSplitter {
 			}
 
 			// Update run and split scores
-			self.run.update(frame).unwrap();
+			self.run.store_end_of_split(frame).unwrap();
 		} else if frame.is_menu() {
 			// End the run if we're back on the menu
 			// TODO make certain this is unreachable?

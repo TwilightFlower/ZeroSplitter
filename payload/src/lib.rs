@@ -107,6 +107,9 @@ fn get_frame_data() -> FrameData {
 	let pattern_rank = read_var(c"pattern_rank").unwrap().value as f32;
 	let dynamic_rank = read_var(c"dynamic_rank").unwrap().value as f32;
 	let stage_current = read_var(c"stage_current").unwrap().value as u8;
+	let timer_wave_frames = read_var(c"timer_wave_frames").unwrap().value as u8;
+	let timer_wave_hotframes = read_var(c"timer_wave_hotframes").unwrap().value as u32;
+	let timer_wave_bonus = read_var(c"timer_wave_bonus").unwrap().value as u32;
 	FrameData {
 		score_p1: score_p1 as i32,
 		score_p2: score_p2 as i32,
@@ -121,7 +124,9 @@ fn get_frame_data() -> FrameData {
 		pattern_rank,
 		dynamic_rank,
 		stage_current,
-		padding: 0,
+		timer_wave_frames,
+		timer_wave_hotframes,
+		timer_wave_bonus,
 	}
 }
 

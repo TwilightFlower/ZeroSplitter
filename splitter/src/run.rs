@@ -97,7 +97,9 @@ impl Run {
 	}
 
 	/// Integrate the data from the frame into the Run data.
-	pub fn update(&mut self, frame: FrameData) -> Result<(), ZeroError> {
+	/// Call this one at the end of the split
+	/// Stores score, mult, and rank
+	pub fn store_end_of_split(&mut self, frame: FrameData) -> Result<(), ZeroError> {
 		if let Self::Active {
 			difficulty,
 			splits,
@@ -111,18 +113,34 @@ impl Run {
 				if *split_base_score > *score {
 					*split_base_score = 0
 				}
-				let data = SplitData::new(
-					frame.total_score() - *split_base_score,
-					frame.multiplier_one,
-					frame.pattern_rank,
-					frame.dynamic_rank,
-				);
-				*splits.get_mut(*current_split).unwrap() = data;
+				let current_data = &mut splits[*current_split];
+				current_data.score = frame.total_score() - *split_base_score;
+				current_data.mult = frame.multiplier_one;
+				current_data.pattern_rank = frame.pattern_rank;
+				current_data.dynamic_rank = frame.dynamic_rank;
 
 				Ok(())
 			} else {
 				Err(ZeroError::DifficultyMismatch)
 			}
+		} else {
+			Err(ZeroError::RunInactive)
+		}
+	}
+
+	pub fn store_time(&mut self, frame: FrameData) -> Result<(), ZeroError> {
+		if let Self::Active {
+			splits, current_split, ..
+		} = self
+		{
+			let current_data = &mut splits[*current_split];
+
+			current_data.time_frames = frame.timer_wave * 60 + frame.timer_wave_frames as u32;
+			current_data.coldframes = current_data.time_frames - frame.timer_wave_hotframes;
+			let factr = 1_f32.max(1_f32 + ((frame.timer_wave_hotframes as f32 / 60_f32) - 1_f32));
+			current_data.time_bonus = (0.5_f32 + (frame.timer_wave_bonus as f32 / factr) as f32).floor() as u32;
+
+			Ok(())
 		} else {
 			Err(ZeroError::RunInactive)
 		}
@@ -189,15 +207,29 @@ pub struct SplitData {
 	pub mult: u32,
 	pub pattern_rank: f32,
 	pub dynamic_rank: f32,
+	pub time_frames: u32,
+	pub time_bonus: u32,
+	pub coldframes: u32,
 }
 
 impl SplitData {
-	fn new(score: i32, mult: u32, pattern_rank: f32, dynamic_rank: f32) -> Self {
+	fn new(
+		score: i32,
+		mult: u32,
+		pattern_rank: f32,
+		dynamic_rank: f32,
+		time_frames: u32,
+		time_bonus: u32,
+		cool_frames: u32,
+	) -> Self {
 		Self {
 			score,
 			mult,
 			pattern_rank,
 			dynamic_rank,
+			time_frames,
+			time_bonus,
+			coldframes: cool_frames,
 		}
 	}
 }
@@ -209,6 +241,9 @@ impl Default for SplitData {
 			mult: Default::default(),
 			pattern_rank: Default::default(),
 			dynamic_rank: Default::default(),
+			time_frames: Default::default(),
+			time_bonus: Default::default(),
+			coldframes: Default::default(),
 		}
 	}
 }
