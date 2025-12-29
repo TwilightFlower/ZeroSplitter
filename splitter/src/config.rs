@@ -4,7 +4,7 @@ use std::{
 	sync::OnceLock,
 };
 
-use crate::VERSION;
+use crate::{VERSION, ZeroSplitter};
 
 use eframe::egui::{Context, Id, RichText, Separator, TextEdit, ViewportBuilder, ViewportId};
 use toml::{Table, Value};
@@ -52,6 +52,14 @@ pub fn load_config() -> Result<(), ZeroError> {
 			}
 			_ => return Err(ZeroError::ConfigError("check_for_updates".to_owned())),
 		},
+		min_col: match table.get("minimum_column_width") {
+			Some(Value::Float(f)) => *f as f32,
+			None => {
+				writer.write_all(include_bytes!("../assets/config_sections/min_col.toml"))?;
+				50.0
+			}
+			_ => return Err(ZeroError::ConfigError("min_col".to_owned())),
+		},
 	};
 
 	CONFIG.set(config).map_err(|_| ZeroError::StaticAlreadyInit)?;
@@ -71,83 +79,125 @@ pub struct Config {
 	pub zoom_level: f32,
 	pub decoration_button: bool,
 	pub check_for_updates: bool,
+	pub min_col: f32,
 }
 
-pub fn options_menu(ctx: &Context, db: &crate::database::Database, open: &mut bool) -> () {
-	ctx.show_viewport_immediate(
-		ViewportId::from_hash_of("options_menu_viewport"),
-		ViewportBuilder::default().with_title("Options"),
-		|ctx, _| {
-			eframe::egui::CentralPanel::default().show(ctx, |ui| {
-				if CONFIG.get().unwrap().check_for_updates {
-					// UPDATER
+impl ZeroSplitter {
+	pub fn options_menu(&mut self, ctx: &Context) -> () {
+		ctx.show_viewport_immediate(
+			ViewportId::from_hash_of("options_menu_viewport"),
+			ViewportBuilder::default().with_title("Options"),
+			|ctx, _| {
+				eframe::egui::CentralPanel::default().show(ctx, |ui| {
+					if CONFIG.get().unwrap().check_for_updates {
+						// UPDATER
+						ui.horizontal(|ui| {
+							ui.label(RichText::new("Updater").color(GREEN).heading());
+							ui.add(Separator::default().horizontal())
+						});
+						ui.horizontal(|ui| {
+							let update_label_id = Id::new("update_label");
+							if ui.button("Check for updates").clicked() {
+								ctx.data_mut(|data| {
+									data.insert_temp(
+										update_label_id,
+										match check_for_updates() {
+											Ok(Some(url)) => format!("Update avaliable - {url}"),
+											Ok(None) => format!("Up to date - {VERSION}"),
+											Err(e) => format!("Failed to check for update - {e:?}"),
+										},
+									)
+								});
+							}
+							ui.label(
+								ctx.data(|data| data.get_temp::<String>(update_label_id))
+									.unwrap_or_default(),
+							);
+						});
+					};
+					// EXTRA COLUMNS
 					ui.horizontal(|ui| {
-						ui.label(RichText::new("Updater").color(GREEN).heading());
+						ui.label(RichText::new("Column Selector").color(GREEN).heading());
 						ui.add(Separator::default().horizontal())
 					});
-					ui.horizontal(|ui| {
-						let update_label_id = Id::new("update_label");
-						if ui.button("Check for updates").clicked() {
-							ctx.data_mut(|data| {
-								data.insert_temp(
-									update_label_id,
-									match check_for_updates() {
-										Ok(Some(url)) => format!("Update avaliable - {url}"),
-										Ok(None) => format!("Up to date - {VERSION}"),
-										Err(e) => format!("Failed to check for update - {e:?}"),
-									},
-								)
-							});
-						}
-						ui.label(
-							ctx.data(|data| data.get_temp::<String>(update_label_id))
-								.unwrap_or_default(),
+
+					let mut col_checks = vec![false; 17];
+					for col in self.options.columns_order.iter() {
+						col_checks[*col] = true
+					}
+
+					// TODO: don't do this
+					ui.checkbox(col_checks.get_mut(0).unwrap(), "names");
+					ui.checkbox(col_checks.get_mut(1).unwrap(), "best");
+					ui.checkbox(col_checks.get_mut(2).unwrap(), "summed best");
+					ui.checkbox(col_checks.get_mut(3).unwrap(), "diff");
+					ui.checkbox(col_checks.get_mut(4).unwrap(), "summed diff");
+					ui.checkbox(col_checks.get_mut(5).unwrap(), "gold diff");
+					ui.checkbox(col_checks.get_mut(6).unwrap(), "summed gold diff");
+					ui.checkbox(col_checks.get_mut(7).unwrap(), "score");
+					ui.checkbox(col_checks.get_mut(8).unwrap(), "summed score");
+					ui.checkbox(col_checks.get_mut(9).unwrap(), "pattern rank");
+					ui.checkbox(col_checks.get_mut(10).unwrap(), "dynamic rank");
+					ui.checkbox(col_checks.get_mut(11).unwrap(), "mult (WV)");
+					ui.checkbox(col_checks.get_mut(12).unwrap(), "time bonus (WV)");
+					ui.checkbox(col_checks.get_mut(13).unwrap(), "time (WV)");
+					ui.checkbox(col_checks.get_mut(14).unwrap(), "time (frames) (WV)");
+					ui.checkbox(col_checks.get_mut(15).unwrap(), "coldframes (WV)")
+						.on_hover_text(
+							"The number of frames the time bonus countdown was paused due to killing all enemies",
 						);
+					ui.checkbox(col_checks.get_mut(16).unwrap(), "mult drops (GO)");
+
+					self.options.columns_order = col_checks
+						.iter()
+						.enumerate()
+						.filter_map(|(i, b)| b.then_some(i))
+						.collect();
+
+					// IMPORTER
+					ui.horizontal(|ui| {
+						ui.label(RichText::new("Importer").color(GREEN).heading());
+						ui.add(Separator::default().horizontal())
 					});
-				};
-				// IMPORTER
-				ui.horizontal(|ui| {
-					ui.label(RichText::new("Importer").color(GREEN).heading());
-					ui.add(Separator::default().horizontal())
-				});
-				// Category name
-				let category_name_id = ui.label("Category name").id;
-				let mut category_name = ctx
-					.data(|data| data.get_temp::<String>(category_name_id))
-					.unwrap_or_default();
-				ui.add(TextEdit::singleline(&mut category_name));
-				ctx.data_mut(|data| data.insert_temp(category_name_id, category_name.clone()));
+					// Category name
+					let category_name_id = ui.label("Category name").id;
+					let mut category_name = ctx
+						.data(|data| data.get_temp::<String>(category_name_id))
+						.unwrap_or_default();
+					ui.add(TextEdit::singleline(&mut category_name));
+					ctx.data_mut(|data| data.insert_temp(category_name_id, category_name.clone()));
 
-				// Split data
-				let splits_data_id = ui.label("Split scores").id;
-				let mut run_string = ctx
-					.data(|data| data.get_temp::<String>(splits_data_id))
-					.unwrap_or_default();
-				ui.add(TextEdit::multiline(&mut run_string).hint_text("111, 222, 333, 444, 555, 666, 777, 888"));
-				ctx.data_mut(|data| data.insert_temp(splits_data_id, run_string.clone()));
+					// Split data
+					let splits_data_id = ui.label("Split scores").id;
+					let mut run_string = ctx
+						.data(|data| data.get_temp::<String>(splits_data_id))
+						.unwrap_or_default();
+					ui.add(TextEdit::multiline(&mut run_string).hint_text("111, 222, 333, 444, 555, 666, 777, 888"));
+					ctx.data_mut(|data| data.insert_temp(splits_data_id, run_string.clone()));
 
-				if ui.button("IMPORT").clicked() {
-					let splits = run_string
-						.split(", ")
-						.map(|s| s.parse().unwrap_or_default())
-						.collect::<Vec<i32>>();
-					match db.import_run(splits.clone(), &category_name) {
-						Ok(_) => {
-							println!(
-								"Successfully imported run with {} splits and total score {}",
-								splits.len(),
-								splits.iter().sum::<i32>()
-							);
-							run_string.clear();
-						}
-						Err(err) => println!("Import failed: {err}"),
+					if ui.button("IMPORT").clicked() {
+						let splits = run_string
+							.split(", ")
+							.map(|s| s.parse().unwrap_or_default())
+							.collect::<Vec<i32>>();
+						match self.db.import_run(splits.clone(), &category_name) {
+							Ok(_) => {
+								println!(
+									"Successfully imported run with {} splits and total score {}",
+									splits.len(),
+									splits.iter().sum::<i32>()
+								);
+								run_string.clear();
+							}
+							Err(err) => println!("Import failed: {err}"),
+						};
 					};
-				};
-			});
+				});
 
-			if ctx.input(|i| i.viewport().close_requested()) {
-				*open = false
-			};
-		},
-	);
+				if ctx.input(|i| i.viewport().close_requested()) {
+					self.options.show_options_menu = false
+				};
+			},
+		);
+	}
 }

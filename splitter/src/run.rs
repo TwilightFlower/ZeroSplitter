@@ -20,6 +20,17 @@ pub enum Run {
 }
 
 impl Run {
+	fn current_data_mut(&mut self) -> &mut SplitData {
+		if let Run::Active {
+			current_split, splits, ..
+		} = self
+		{
+			&mut splits[*current_split]
+		} else {
+			panic!()
+		}
+	}
+
 	pub fn score(&self) -> Option<i32> {
 		match *self {
 			Run::Inactive => None,
@@ -99,7 +110,7 @@ impl Run {
 	/// Integrate the data from the frame into the Run data.
 	/// Call this one at the end of the split
 	/// Stores score, mult, and rank
-	pub fn store_end_of_split(&mut self, frame: FrameData) -> Result<(), ZeroError> {
+	pub fn update(&mut self, frame: FrameData) -> Result<(), ZeroError> {
 		if let Self::Active {
 			difficulty,
 			splits,
@@ -115,7 +126,6 @@ impl Run {
 				}
 				let current_data = &mut splits[*current_split];
 				current_data.score = frame.total_score() - *split_base_score;
-				current_data.mult = frame.multiplier_one;
 				current_data.pattern_rank = frame.pattern_rank;
 				current_data.dynamic_rank = frame.dynamic_rank;
 
@@ -139,6 +149,21 @@ impl Run {
 			current_data.coldframes = current_data.time_frames - frame.timer_wave_hotframes;
 			let factr = 1_f32.max(1_f32 + ((frame.timer_wave_hotframes as f32 / 60_f32) - 1_f32));
 			current_data.time_bonus = (0.5_f32 + (frame.timer_wave_bonus as f32 / factr) as f32).floor() as u32;
+
+			Ok(())
+		} else {
+			Err(ZeroError::RunInactive)
+		}
+	}
+
+	pub fn store_mult(&mut self, frame: FrameData) -> Result<(), ZeroError> {
+		if let Self::Active {
+			splits, current_split, ..
+		} = self
+		{
+			let current_data = &mut splits[*current_split];
+
+			current_data.mult = frame.multiplier_one;
 
 			Ok(())
 		} else {
@@ -199,6 +224,12 @@ impl Run {
 			Run::Residual { .. } => false,
 		}
 	}
+
+	pub fn bump_mult_drops(&mut self) {
+		if let Run::Active { .. } = self {
+			self.current_data_mut().mult_drops += 1
+		}
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,6 +241,7 @@ pub struct SplitData {
 	pub time_frames: u32,
 	pub time_bonus: u32,
 	pub coldframes: u32,
+	pub mult_drops: u32,
 }
 
 impl SplitData {
@@ -221,6 +253,7 @@ impl SplitData {
 		time_frames: u32,
 		time_bonus: u32,
 		cool_frames: u32,
+		mult_drops: u32,
 	) -> Self {
 		Self {
 			score,
@@ -230,6 +263,7 @@ impl SplitData {
 			time_frames,
 			time_bonus,
 			coldframes: cool_frames,
+			mult_drops,
 		}
 	}
 }
@@ -244,6 +278,7 @@ impl Default for SplitData {
 			time_frames: Default::default(),
 			time_bonus: Default::default(),
 			coldframes: Default::default(),
+			mult_drops: Default::default(),
 		}
 	}
 }

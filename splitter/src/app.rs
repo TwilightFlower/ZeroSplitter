@@ -1,25 +1,31 @@
+use std::{fmt::Display, ops::Add};
+
 use eframe::{
 	App, Frame,
-	egui::{Align, CentralPanel, Color32, ComboBox, Context, Id, Layout, Sense, Sides, Ui},
+	egui::{Align, CentralPanel, Color32, ComboBox, Context, Id, Layout, Sense, Ui},
 };
+use egui::TopBottomPanel;
+use egui_extras::{Column, TableBuilder};
 
 use crate::{
 	Gamemode, Run, ZeroError, ZeroSplitter,
-	config::{CONFIG, options_menu},
+	config::CONFIG,
+	run::SplitData,
 	theme::{DARK_GREEN, DARK_ORANGE, DARKER_GREEN, DARKER_ORANGE, GREEN, LIGHT_ORANGE},
 	ui::{category_maker_dialog, confirm_dialog},
 	vanilla_descriptive_split_names, vanilla_split_names,
 };
 
-pub struct Toggles {
+pub struct Options {
 	pub names: bool,
 	pub relative_score: bool,
 	pub show_gold_split: bool,
 	pub decorations: bool,
 	pub show_options_menu: bool,
+	pub columns_order: Vec<usize>,
 }
 
-impl Default for Toggles {
+impl Default for Options {
 	fn default() -> Self {
 		Self {
 			names: false,
@@ -27,6 +33,7 @@ impl Default for Toggles {
 			show_gold_split: true,
 			decorations: true,
 			show_options_menu: false,
+			columns_order: vec![0, 1, 3, 7],
 		}
 	}
 }
@@ -45,24 +52,19 @@ impl App for ZeroSplitter {
 		{
 			let zoom_level = CONFIG.get().unwrap().zoom_level;
 			let min_size = match self.categories.current().mode {
-				Gamemode::GreenOrange => eframe::egui::Vec2 {
-					x: 300.0 * zoom_level,
-					y: 300.0 * zoom_level,
-				},
-				Gamemode::WhiteVanilla => eframe::egui::Vec2 {
-					x: 300.0 * zoom_level,
-					y: 650.0 * zoom_level,
-				},
+				Gamemode::GreenOrange => eframe::egui::Vec2 { x: 300.0, y: 300.0 },
+				Gamemode::WhiteVanilla => eframe::egui::Vec2 { x: 300.0, y: 650.0 },
 				Gamemode::BlackOnion => todo!(),
 			};
-			ctx.send_viewport_cmd(eframe::egui::ViewportCommand::InnerSize(min_size));
+			let size = ctx.used_size();
+			ctx.send_viewport_cmd(eframe::egui::ViewportCommand::InnerSize(size));
 			self.reset();
 		}
 
 		ctx.data_mut(|data| data.insert_temp(prev_mode_id, cur_mode));
 
 		CentralPanel::default().show(ctx, |ui| {
-			if !self.toggles.decorations
+			if !self.options.decorations
 				&& ui
 					.interact(ui.max_rect(), Id::new("window_drag"), Sense::drag())
 					.dragged()
@@ -70,30 +72,30 @@ impl App for ZeroSplitter {
 				ctx.send_viewport_cmd(eframe::egui::ViewportCommand::StartDrag);
 			}
 
-			if self.toggles.show_options_menu {
-				options_menu(ctx, &self.db, &mut self.toggles.show_options_menu);
+			if self.options.show_options_menu {
+				self.options_menu(ctx);
 			};
 
 			ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
 				ui.horizontal_top(|ui| {
 					ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
 						if ui.button("⚙").clicked() {
-							self.toggles.show_options_menu = true;
+							self.options.show_options_menu = true;
 						}
 					});
 				});
 				ui.horizontal(|ui| {
-					ui.toggle_value(&mut self.toggles.relative_score, "RELATIVE")
+					ui.toggle_value(&mut self.options.relative_score, "RELATIVE")
 						.on_hover_text("Display relative score per split or running total of score");
-					ui.toggle_value(&mut self.toggles.show_gold_split, "BEST SPLITS")
+					ui.toggle_value(&mut self.options.show_gold_split, "BEST SPLITS")
 						.on_hover_text("Show your PB's splits or your best splits on the left");
-					ui.toggle_value(&mut self.toggles.names, "NAMES")
+					ui.toggle_value(&mut self.options.names, "NAMES")
 						.on_hover_text("Toggle descriptive or number names for WV splits");
 					if CONFIG.get().unwrap().decoration_button {
 						let deco_toggle = ui
-							.toggle_value(&mut self.toggles.decorations, "DECOR")
+							.toggle_value(&mut self.options.decorations, "DECOR")
 							.on_hover_text("Toggle the decoration (title bar...)");
-						if deco_toggle.changed() && self.toggles.decorations {
+						if deco_toggle.changed() && self.options.decorations {
 							ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Decorations(true));
 						} else if deco_toggle.changed() {
 							ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Decorations(false));
@@ -124,23 +126,33 @@ impl App for ZeroSplitter {
 					}
 				});
 
-				if let Ok(data) = self.calculate_splits() {
-					self.display_splits(ui, data);
+				TopBottomPanel::bottom("footer")
+					.show_separator_line(false)
+					.show(ctx, |ui| {
+						ui.label(format!(
+							"Personal Best: {}",
+							self.db.get_pb_run(&self.categories).map_or(0, |r| r.1)
+						));
+						ui.label(format!(
+							"Sum of Best: {}",
+							self.db.get_gold_splits(&self.categories).map_or(0, |s| s.iter().sum())
+						));
+					});
+
+				if let Ok(data) = self.calculate_synthetic_data() {
+					self.display_splits(
+						ui,
+						self.run.splits().unwrap(),
+						self.run.current_split().unwrap_or_default(),
+						data,
+						self.categories.current().mode,
+					);
 				} else {
 					ui.centered_and_justified(|ui| {
 						ui.style_mut().interaction.selectable_labels = false;
 						ui.label("Waiting for a run to start...")
 					});
 				};
-
-				ui.label(format!(
-					"Personal Best: {}",
-					self.db.get_pb_run(&self.categories).map_or(0, |r| r.1)
-				));
-				ui.label(format!(
-					"Sum of Best: {}",
-					self.db.get_gold_splits(&self.categories).map_or(0, |s| s.iter().sum())
-				));
 			});
 		});
 
@@ -183,6 +195,9 @@ impl App for ZeroSplitter {
 				);
 			}
 		}
+
+		let size = ctx.used_size();
+		ctx.send_viewport_cmd(eframe::egui::ViewportCommand::InnerSize(size));
 	}
 
 	fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -192,137 +207,337 @@ impl App for ZeroSplitter {
 	}
 }
 
+#[derive(Clone, Copy)]
+struct SyntheticData {
+	gold_split: i32,
+	pb_split: i32,
+	summed_score: i32,
+	summed_gold_split: i32,
+	summed_pb_split: i32,
+}
+
 impl ZeroSplitter {
-	fn calculate_splits(&self) -> Result<Vec<(i32, i32, i32)>, ZeroError> {
-		// relative split: score gained during one split
-		// absolute split: total score during one split
+	fn calculate_synthetic_data(&self) -> Result<Vec<SyntheticData>, ZeroError> {
 		let raw_splits = self.run.scores()?;
-		let mut ret = Vec::new();
-		for (i, rel_split, abs_split) in raw_splits.iter().enumerate().map(|(i, &s)| {
-			(i, s, {
-				raw_splits
-					.clone()
-					.iter()
-					.enumerate()
-					.take_while(|&(idx, _)| idx <= i)
-					.fold(0, |acc, (_, &s)| acc + s)
-			})
-		}) {
-			let split = if self.toggles.relative_score {
-				rel_split
-			} else {
-				abs_split
-			};
-			// Get relative/absolute gold split
-			// Gold split = high score of this split in any run
-			let best_splits = self.db.get_gold_splits(&self.categories);
-			let gold_split = match (best_splits, self.toggles.relative_score) {
-				(Ok(splits), true) => *splits.get(i).unwrap_or(&0),
-				(Ok(splits), false) => splits
-					.iter()
-					.enumerate()
-					.take_while(|&(idx, _)| idx <= i)
-					.fold(0, |acc, (_, &s)| acc + s),
-				_ => 0,
-			};
-			// Get relative/absolute split in the PB
-			// PB split = score of this split in the PB run
-			let compare = self.categories.get_comparison();
-			let rel_pb_split = *compare.get(i).unwrap_or(&0);
-			let abs_pb_split = compare
-				.iter()
-				.enumerate()
-				.take_while(|&(idx, _)| idx <= i)
-				.fold(0, |acc, (_, &s)| acc + s);
 
-			let pb_split = if self.toggles.relative_score {
-				rel_pb_split
-			} else {
-				abs_pb_split
-			};
+		let summed_score = running_total(raw_splits);
 
-			ret.push((gold_split, split, pb_split));
-		}
-		Ok(ret)
+		let gold_splits = self.categories.get_golds().clone();
+		let summed_gold_splits = running_total(gold_splits.clone());
+
+		let pb_splits = self.categories.get_comparison().clone();
+		let summed_pb_splits = running_total(pb_splits.clone());
+
+		Ok(itertools::multizip((
+			summed_score,
+			gold_splits,
+			summed_gold_splits,
+			pb_splits,
+			summed_pb_splits,
+		))
+		.map(
+			|(summed_score, gold_split, summed_gold_split, pb_split, summed_pb_split)| SyntheticData {
+				gold_split,
+				pb_split,
+				summed_score,
+				summed_gold_split,
+				summed_pb_split,
+			},
+		)
+		.collect())
 	}
 
-	fn display_splits(&self, ui: &mut Ui, split_data: Vec<(i32, i32, i32)>) {
-		let current_split = self.run.current_split().unwrap_or(0);
+	/// Display data recieved from params. Only use the self reference for options/config if possible
+	fn display_splits(
+		&self,
+		ui: &mut Ui,
+		run_data: Vec<SplitData>,
+		current_split: usize,
+		synthetic_data: Vec<SyntheticData>,
+		current_mode: Gamemode,
+	) {
+		ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
 
-		for (n, &(gold_score, current_score, compare_score)) in split_data.iter().enumerate() {
-			// translate split number to stage/loop for GO
-			let stage_n = (n & 3) + 1;
-			let loop_n = (n >> 2) + 1;
-			Sides::new().show(
-				ui,
-				|left| {
-					match self.categories.current().mode {
-						Gamemode::GreenOrange => left.label(format!("{loop_n}-{stage_n}")),
-						Gamemode::WhiteVanilla => {
-							if self.toggles.names {
-								left.label(vanilla_descriptive_split_names(n))
-							} else {
-								left.label(vanilla_split_names(n))
+		let min_col = CONFIG.get().unwrap().min_col;
+
+		TableBuilder::new(ui)
+			.columns(Column::auto().at_least(min_col), self.options.columns_order.len())
+			.cell_layout(Layout::right_to_left(Align::Min))
+			.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+			.header(20.0, |mut row| {
+				let headings = [
+					"names",
+					"best",
+					"sum best",
+					"diff",
+					"sum diff",
+					"gold diff",
+					"sum gold diff",
+					"score",
+					"sum score",
+					"P rank",
+					"D rank",
+					"mult",
+					"bonus",
+					"time",
+					"frames",
+					"cold",
+					"drops",
+				];
+
+				for idx in self.options.columns_order.iter() {
+					row.col(|ui| {
+						ui.label(headings[*idx]);
+					});
+				}
+			})
+			.body(|body| {
+				body.rows(20.0, run_data.len(), |mut row| {
+					let n = row.index();
+					let this_current = run_data[n];
+					let this_synthetic = synthetic_data[n];
+
+					// translate split number to stage/loop for GO
+					let stage_n = (n & 3) + 1;
+					let loop_n = (n >> 2) + 1;
+
+					let names_col = Box::new(|ui: &mut Ui| {
+						match current_mode {
+							Gamemode::GreenOrange => ui.label(format!("{loop_n}-{stage_n}")),
+							Gamemode::WhiteVanilla => {
+								if self.options.names {
+									ui.label(vanilla_descriptive_split_names(n))
+								} else {
+									ui.label(vanilla_split_names(n))
+								}
 							}
-						}
-						Gamemode::BlackOnion => todo!(),
-					};
-
-					if self.toggles.show_gold_split {
-						if gold_score > 0 {
-							left.colored_label(GREEN, gold_score.to_string());
-						}
-					} else if compare_score > 0 {
-						left.colored_label(GREEN, compare_score.to_string());
-					}
-				},
-				|right| {
-					// Only write splits up to the current split
-					if n <= self.run.current_split().unwrap() {
-						// Set color of split (rightmost number)
-						let split_color = if current_split == n && self.split_delay.is_none() {
-							Color32::WHITE
-						} else if current_score >= gold_score {
-							DARKER_ORANGE
-						} else {
-							DARK_ORANGE
+							Gamemode::BlackOnion => todo!(),
 						};
+					});
 
-						right.colored_label(split_color, current_score.to_string());
+					let gold_col = Box::new(|ui: &mut Ui| {
+						if this_synthetic.gold_split > 0 {
+							ui.colored_label(GREEN, this_synthetic.gold_split.to_string());
+						}
+					});
 
+					let summed_gold_col = Box::new(|ui: &mut Ui| {
+						if this_synthetic.summed_gold_split > 0 {
+							ui.colored_label(GREEN, this_synthetic.summed_gold_split.to_string());
+						}
+					});
+
+					let diff_col = Box::new(|ui: &mut Ui| {
 						if n < current_split {
 							// past split, we should show a diff
-							let diff = current_score - compare_score;
-							if self.toggles.relative_score {
-								let diff_color = if diff > 0 {
-									LIGHT_ORANGE
-								} else if diff == 0 {
-									Color32::WHITE
-								} else {
-									DARK_GREEN
-								};
-								right.colored_label(diff_color, format!("{diff:+}"));
+							let diff = this_current.score - this_synthetic.pb_split;
+							let diff_color = if diff > 0 {
+								LIGHT_ORANGE
+							} else if diff == 0 {
+								Color32::WHITE
 							} else {
-								let &(_, prev_score, prev_compare) =
-									n.checked_sub(1).map_or(&(0, 0, 0), |n| split_data.get(n).unwrap());
-								let rel_diff = (current_score - prev_score) - (compare_score - prev_compare);
-								let diff_color = if diff > 0 {
-									if rel_diff > 0 { LIGHT_ORANGE } else { DARKER_ORANGE }
-								} else if diff == 0 {
-									Color32::WHITE
-								} else if rel_diff > 0 {
-									DARK_GREEN
-								} else {
-									DARKER_GREEN
-								};
-								right.colored_label(diff_color, format!("{diff:+}"));
-							}
+								DARK_GREEN
+							};
+							ui.colored_label(diff_color, format!("{diff:+}"));
 						}
-					} else {
-						right.colored_label(DARK_GREEN, "--");
+					});
+
+					let summed_diff_col = Box::new(|ui: &mut Ui| {
+						if n < current_split {
+							// past split, we should show a diff
+							let summed_diff = this_synthetic.summed_score - this_synthetic.summed_pb_split;
+							let diff = this_current.score - this_synthetic.pb_split;
+							let diff_color = if summed_diff > 0 {
+								if diff >= 0 { LIGHT_ORANGE } else { DARK_ORANGE }
+							} else if summed_diff == 0 {
+								Color32::WHITE
+							} else {
+								if diff >= 0 { DARK_GREEN } else { DARKER_GREEN }
+							};
+							ui.colored_label(diff_color, format!("{summed_diff:+}")); //TODO: re-add subcolors
+						}
+					});
+
+					let gold_diff_col = Box::new(|ui: &mut Ui| {
+						if n < current_split {
+							// past split, we should show a diff
+							let diff = this_current.score - this_synthetic.gold_split;
+							let diff_color = if diff > 0 {
+								LIGHT_ORANGE
+							} else if diff == 0 {
+								Color32::WHITE
+							} else {
+								DARK_GREEN
+							};
+							ui.colored_label(diff_color, format!("{diff:+}"));
+						}
+					});
+
+					let summed_gold_diff_col = Box::new(|ui: &mut Ui| {
+						if n < current_split {
+							// past split, we should show a diff
+							let summed_diff = this_synthetic.summed_score - this_synthetic.summed_gold_split;
+							let diff = this_current.score - this_synthetic.gold_split;
+							let diff_color = if summed_diff > 0 {
+								if diff >= 0 { LIGHT_ORANGE } else { DARK_ORANGE }
+							} else if summed_diff == 0 {
+								Color32::WHITE
+							} else {
+								if diff >= 0 { DARK_GREEN } else { DARKER_GREEN }
+							};
+							ui.colored_label(diff_color, format!("{summed_diff:+}")); //TODO: re-add subcolors
+						}
+					});
+
+					let scores_col = Box::new(|ui: &mut Ui| {
+						ui.horizontal(|ui| {
+							ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+								// Only write splits up to the current split
+								if n <= current_split {
+									// Set color of split (rightmost number)
+									let split_color = if current_split == n && self.split_delay.is_none() {
+										Color32::WHITE
+									} else if this_current.score >= this_synthetic.gold_split {
+										DARKER_ORANGE
+									} else {
+										DARK_ORANGE
+									};
+
+									ui.colored_label(split_color, this_current.score.to_string());
+								} else {
+									ui.colored_label(DARK_GREEN, "--");
+								}
+							});
+						});
+					});
+
+					let summed_scores_col = Box::new(|ui: &mut Ui| {
+						ui.horizontal(|ui| {
+							ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+								// Only write splits up to the current split
+								if n <= current_split {
+									let split_color = if current_split == n && self.split_delay.is_none() {
+										Color32::WHITE
+									} else if this_synthetic.summed_score >= this_synthetic.summed_gold_split {
+										DARKER_ORANGE
+									} else {
+										DARK_ORANGE
+									};
+
+									ui.colored_label(split_color, this_synthetic.summed_score.to_string());
+								} else {
+									ui.colored_label(DARK_GREEN, "--");
+								}
+							});
+						});
+					});
+
+					let prank_col = Box::new(|ui: &mut Ui| {
+						if this_current.pattern_rank > 0.0 {
+							ui.colored_label(GREEN, format!("{}", this_current.pattern_rank));
+						} else {
+							ui.colored_label(DARK_GREEN, "--");
+						}
+					});
+
+					let drank_col = Box::new(|ui: &mut Ui| {
+						if this_current.dynamic_rank > 0.0 {
+							ui.colored_label(GREEN, format!("{:.4}", this_current.dynamic_rank));
+						} else {
+							ui.colored_label(DARK_GREEN, "--");
+						}
+					});
+
+					let timebonus_col = Box::new(|ui: &mut Ui| {
+						if this_current.time_bonus > 0 {
+							ui.colored_label(GREEN, format!("{}", this_current.time_bonus));
+						} else {
+							ui.colored_label(DARK_GREEN, "--");
+						}
+					});
+
+					let time_col = Box::new(|ui: &mut Ui| {
+						if this_current.time_frames > 0 {
+							ui.colored_label(GREEN, format!("{:.2}", this_current.time_frames as f64 / 60.0));
+						} else {
+							ui.colored_label(DARK_GREEN, "--");
+						}
+					});
+
+					let time_frames_col = Box::new(|ui: &mut Ui| {
+						if this_current.time_frames > 0 {
+							ui.colored_label(GREEN, format!("{}", this_current.time_frames));
+						} else {
+							ui.colored_label(DARK_GREEN, "--");
+						}
+					});
+
+					let coldframes_col = Box::new(|ui: &mut Ui| {
+						if this_current.coldframes > 0 {
+							ui.colored_label(GREEN, format!("{}", this_current.coldframes));
+						} else {
+							ui.colored_label(DARK_GREEN, "--");
+						}
+					});
+
+					let mult_drops_col = Box::new(|ui: &mut Ui| {
+						if this_current.mult_drops > 0 {
+							ui.colored_label(GREEN, format!("{}", this_current.mult_drops));
+						} else {
+							ui.colored_label(DARK_GREEN, "--");
+						}
+					});
+
+					let mult_col = simple_col(this_current.mult);
+
+					let mut columns: Vec<Box<dyn Fn(&mut Ui)>> = vec![
+						names_col,
+						gold_col,
+						summed_gold_col,
+						diff_col,
+						summed_diff_col,
+						gold_diff_col,
+						summed_gold_diff_col,
+						scores_col,
+						summed_scores_col,
+						prank_col,
+						drank_col,
+						mult_col,
+						timebonus_col,
+						time_col,
+						time_frames_col,
+						coldframes_col,
+						mult_drops_col,
+					];
+
+					for idx in self.options.columns_order.iter() {
+						row.col(columns.get_mut(*idx).unwrap());
 					}
-				},
-			);
-		}
+				});
+			});
 	}
+}
+
+fn running_total<T>(mut input: Vec<T>) -> Vec<T>
+where
+	T: Add<Output = T> + Copy + Default,
+{
+	for i in 0..input.len() {
+		input[i] = input[i] + i.checked_sub(1).map_or(T::default(), |j| input[j])
+	}
+
+	input
+}
+
+fn simple_col<T>(value: T) -> Box<impl Fn(&mut Ui)>
+where
+	T: Display + PartialOrd + Default + Copy,
+{
+	Box::new(move |ui: &mut Ui| {
+		if value > T::default() {
+			ui.colored_label(GREEN, format!("{}", value));
+		} else {
+			ui.colored_label(DARK_GREEN, "--");
+		}
+	})
 }

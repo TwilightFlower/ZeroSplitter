@@ -394,6 +394,7 @@ mod tests {
 			categories: vec![],
 			current: 0,
 			comparison_cache: vec![],
+			golds_cache: vec![],
 		};
 		categories.load(&db);
 

@@ -1,8 +1,9 @@
 use std::{
 	env,
 	net::UdpSocket,
+	path::PathBuf,
 	sync::{
-		OnceLock,
+		Arc, OnceLock,
 		mpsc::{self, Receiver, Sender},
 	},
 	thread,
@@ -14,10 +15,11 @@ use eframe::{
 	NativeOptions,
 	egui::{Context, IconData, ThemePreference, ViewportBuilder},
 };
+use egui::{FontData, FontDefinitions};
 use log::{debug, error};
 use serde::{Deserialize, Serialize};
 
-use crate::{app::Toggles, config::CONFIG, database::Database, run::Run, theme::zeroranger_visuals};
+use crate::{app::Options, config::CONFIG, database::Database, run::Run, theme::zeroranger_visuals};
 
 mod app;
 mod config;
@@ -105,7 +107,7 @@ struct ZeroSplitter {
 	split_delay: Option<u32>,
 	start_delay: Option<u32>,
 	db: Database,
-	toggles: Toggles,
+	options: Options,
 }
 
 impl ZeroSplitter {
@@ -124,7 +126,7 @@ impl ZeroSplitter {
 			split_delay: None,
 			start_delay: None,
 			db,
-			toggles: Default::default(),
+			options: Default::default(),
 		};
 
 		zerosplitter.categories.load(&zerosplitter.db).unwrap();
@@ -181,7 +183,7 @@ impl ZeroSplitter {
 			self.reset();
 			self.run.start(frame);
 			self.run.set_split(frame_split).unwrap();
-			self.categories.refresh_comparison(&self.db).unwrap();
+			self.categories.refresh_caches(&self.db).unwrap();
 		}
 
 		if !frame.is_menu() && self.run.is_active() {
@@ -190,13 +192,21 @@ impl ZeroSplitter {
 				return;
 			}
 
+			// check for mult halving, second conditional is for odd multiplier
+			if frame.multiplier_one + 10 == (self.last_frame.multiplier_one + 10) / 2
+				|| frame.multiplier_one + 9 == (self.last_frame.multiplier_one + 10) / 2
+			{
+				dbg!(frame.multiplier_one, self.last_frame.multiplier_one);
+				self.run.bump_mult_drops();
+			}
+
 			// Split if necessary
 			if (frame_split > self.run.current_split().unwrap()) && !self.last_frame.is_menu() {
 				self.run.split().unwrap();
 			}
 
 			// Update run and split scores
-			self.run.store_end_of_split(frame).unwrap();
+			self.run.update(frame).unwrap();
 		} else {
 			// End the run if we're back on the menu
 			// TODO make certain this is unreachable?
@@ -205,17 +215,19 @@ impl ZeroSplitter {
 	}
 
 	fn update_whitevanilla(&mut self, frame: FrameData) {
+		let last_frame = self.last_frame;
 		// Skip update if current category isn't White Vanilla or if on menu
 		if self.categories.current().mode != Gamemode::WhiteVanilla || frame.is_menu() {
 			return;
 		}
 
 		// Reset if we returned to 1-1
-		if frame.total_score() == 0 && self.last_frame.total_score() > 0 || self.last_frame.is_menu() {
+		if frame.total_score() == 0 && last_frame.total_score() > 0 || last_frame.is_menu() {
 			self.reset();
 			self.start_delay = Some(1);
 		}
 
+		// Start run the frame after reset
 		if let Some(start_delay) = self.start_delay {
 			if start_delay >= 1 {
 				self.start_delay = Some(start_delay - 1)
@@ -230,31 +242,36 @@ impl ZeroSplitter {
 						_ => panic!("Stage out of bounds! {}", frame.stage),
 					})
 					.unwrap();
-				self.categories.refresh_comparison(&self.db).unwrap();
+				self.categories.refresh_caches(&self.db).unwrap();
 				self.start_delay = None;
 				return;
 			}
 		}
 
+		// Run in progress
 		if !frame.is_menu() && !(self.run == Run::Inactive) {
-			// Split if necessary; score requirement prevents spurious splits after a reset
-			if frame.timer_wave == 0 && self.last_frame.timer_wave != 0 && frame.total_score() > 0 {
-				// get time from right before it resets
-				self.run.store_time(self.last_frame).unwrap();
-				self.split_delay = Some(SPLIT_DELAY_FRAMES);
-			}
-
+			// Operate within the 20-frame inconsistent window between splits
+			// ~Frame 18: time bonus score applied
 			if let Some(split_delay) = self.split_delay {
-				if split_delay >= 1 {
-					self.split_delay = Some(split_delay - 1)
-				} else {
+				self.split_delay = Some(split_delay + 1);
+				// wait after the timer reset to get time bonus
+				if split_delay == 20 {
 					self.run.split().unwrap();
+				} else if split_delay == 60 {
+					self.run.store_mult(frame).unwrap();
 					self.split_delay = None
 				}
+			} else {
+				self.run.store_time(last_frame).unwrap();
+			}
+
+			// Split if necessary; score requirement prevents spurious splits after a reset
+			if frame.timer_wave == 0 && self.last_frame.timer_wave != 0 && frame.total_score() > 0 {
+				self.split_delay = Some(0);
 			}
 
 			// Update run and split scores
-			self.run.store_end_of_split(frame).unwrap();
+			self.run.update(frame).unwrap();
 		} else if frame.is_menu() {
 			// End the run if we're back on the menu
 			// TODO make certain this is unreachable?
@@ -384,6 +401,7 @@ struct CategoryManager {
 	categories: Vec<Category>,
 	current: usize,
 	comparison_cache: Vec<i32>,
+	golds_cache: Vec<i32>,
 }
 
 impl CategoryManager {
@@ -392,6 +410,7 @@ impl CategoryManager {
 			categories: Vec::new(),
 			current: 0,
 			comparison_cache: Vec::new(),
+			golds_cache: Vec::new(),
 		}
 	}
 
@@ -403,7 +422,6 @@ impl CategoryManager {
 		&mut self.categories[self.current]
 	}
 
-	#[must_use]
 	pub fn push(&mut self, name: String, mode: Gamemode, db: &Database) -> Result<(), ZeroError> {
 		let id = db.insert_new_category(name.clone(), mode)?;
 		self.categories.push(Category { name, mode, id });
@@ -449,6 +467,7 @@ impl CategoryManager {
 		}
 		self.current = new_idx;
 		self.refresh_comparison(db)?;
+		self.refresh_golds(db)?;
 
 		Ok(true)
 	}
@@ -460,10 +479,31 @@ impl CategoryManager {
 		&self.comparison_cache
 	}
 
-	pub fn refresh_comparison(&mut self, db: &Database) -> Result<(), ZeroError> {
+	pub fn get_golds(&self) -> &Vec<i32> {
+		if self.golds_cache.len() == 0 {
+			panic!()
+		}
+		&self.golds_cache
+	}
+
+	pub fn refresh_caches(&mut self, db: &Database) -> Result<(), ZeroError> {
+		self.refresh_comparison(db)?;
+		self.refresh_golds(db)
+	}
+
+	fn refresh_comparison(&mut self, db: &Database) -> Result<(), ZeroError> {
 		self.comparison_cache = match db.get_pb_run(self) {
 			Ok((scores, _, mode)) if mode == self.current().mode => scores,
 			Ok(_) => return Err(ZeroError::DifficultyMismatch),
+			Err(rusqlite::Error::QueryReturnedNoRows) => vec![0; self.current().mode.splits()],
+			Err(e) => return Err(ZeroError::DatabaseError(e)),
+		};
+		Ok(())
+	}
+
+	fn refresh_golds(&mut self, db: &Database) -> Result<(), ZeroError> {
+		self.golds_cache = match db.get_gold_splits(self) {
+			Ok(scores) => scores,
 			Err(rusqlite::Error::QueryReturnedNoRows) => vec![0; self.current().mode.splits()],
 			Err(e) => return Err(ZeroError::DatabaseError(e)),
 		};

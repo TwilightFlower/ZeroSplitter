@@ -1,0 +1,5 @@
+# Minimum width of each column in the main UI
+# Columns will expand automatically as they are filled with data, but you can give them extra breathing room if you want
+# A very small number may cause columns to frequently get wider as your run progresses
+minimum_column_width = 50.0
+
