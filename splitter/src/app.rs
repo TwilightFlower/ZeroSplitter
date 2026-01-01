@@ -86,12 +86,6 @@ impl App for ZeroSplitter {
 					});
 				});
 				ui.horizontal(|ui| {
-					ui.toggle_value(&mut self.options.relative_score, "RELATIVE")
-						.on_hover_text("Display relative score per split or running total of score");
-					ui.toggle_value(&mut self.options.show_gold_split, "BEST SPLITS")
-						.on_hover_text("Show your PB's splits or your best splits on the left");
-					ui.toggle_value(&mut self.options.names, "NAMES")
-						.on_hover_text("Toggle descriptive or number names for WV splits");
 					if CONFIG.get().unwrap().decoration_button {
 						let deco_toggle = ui
 							.toggle_value(&mut self.options.decorations, "DECOR")
