@@ -6,6 +6,7 @@ use eframe::{
 };
 use egui::TopBottomPanel;
 use egui_extras::{Column, TableBuilder};
+use itertools::Itertools;
 
 use crate::{
 	Gamemode, Run, ZeroError, ZeroSplitter,
@@ -228,12 +229,13 @@ impl ZeroSplitter {
 		let pb_splits = self.categories.get_comparison().clone();
 		let summed_pb_splits = running_total(pb_splits.clone());
 
+		// Every iterator needs to be at least the length of the run; having extra should be OK
 		Ok(itertools::multizip((
-			summed_score,
-			gold_splits,
-			summed_gold_splits,
-			pb_splits,
-			summed_pb_splits,
+			summed_score.into_iter().pad_using(26, |_| 0),
+			gold_splits.into_iter().pad_using(26, |_| 0),
+			summed_gold_splits.into_iter().pad_using(26, |_| 0),
+			pb_splits.into_iter().pad_using(26, |_| 0),
+			summed_pb_splits.into_iter().pad_using(26, |_| 0),
 		))
 		.map(
 			|(summed_score, gold_split, summed_gold_split, pb_split, summed_pb_split)| SyntheticData {
