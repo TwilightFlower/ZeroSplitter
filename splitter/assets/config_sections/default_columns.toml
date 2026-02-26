@@ -1,0 +1,3 @@
+# Selects which columns are on by default. The columns are numbered from 0 up in the order they
+# are shown in the options menu e.g. names = 0, best = 1, diff = 5, score = 9.
+default_columns = [0, 1, 5, 9]

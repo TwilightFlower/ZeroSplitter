@@ -126,6 +126,7 @@ impl ZeroSplitter {
 		};
 
 		zerosplitter.categories.load(&zerosplitter.db).unwrap();
+		zerosplitter.options.columns_order = CONFIG.get().unwrap().default_columns.clone();
 
 		zerosplitter
 	}

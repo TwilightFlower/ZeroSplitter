@@ -7,7 +7,7 @@ use std::{
 use crate::{VERSION, ZeroSplitter, theme::DARK_GREEN};
 
 use eframe::egui::{Context, Id, RichText, Separator, TextEdit, ViewportBuilder, ViewportId};
-use toml::{Table, Value};
+use toml::{Table, Value, value::Array};
 
 use crate::{ZeroError, theme::GREEN, update::check_for_updates};
 
@@ -60,6 +60,23 @@ pub fn load_config() -> Result<(), ZeroError> {
 			}
 			_ => return Err(ZeroError::ConfigError("min_col".to_owned())),
 		},
+		default_columns: match table.get("default_columns") {
+			Some(Value::Array(a)) => a
+				.into_iter()
+				.filter_map(|v| {
+					if let Value::Integer(i) = v {
+						Some(*i as usize)
+					} else {
+						None
+					}
+				})
+				.collect(),
+			None => {
+				writer.write_all(include_bytes!("../assets/config_sections/default_columns.toml"))?;
+				Vec::from([0, 1, 5, 9])
+			}
+			_ => return Err(ZeroError::ConfigError("min_col".to_owned())),
+		},
 	};
 
 	CONFIG.set(config).map_err(|_| ZeroError::StaticAlreadyInit)?;
@@ -80,6 +97,7 @@ pub struct Config {
 	pub decoration_button: bool,
 	pub check_for_updates: bool,
 	pub min_col: f32,
+	pub default_columns: Vec<usize>,
 }
 
 impl ZeroSplitter {
