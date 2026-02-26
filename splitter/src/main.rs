@@ -1,9 +1,8 @@
 use std::{
 	env,
 	net::UdpSocket,
-	path::PathBuf,
 	sync::{
-		Arc, OnceLock,
+		OnceLock,
 		mpsc::{self, Receiver, Sender},
 	},
 	thread,
@@ -15,7 +14,6 @@ use eframe::{
 	NativeOptions,
 	egui::{Context, IconData, ThemePreference, ViewportBuilder},
 };
-use egui::{FontData, FontDefinitions};
 use log::{debug, error};
 use serde::{Deserialize, Serialize};
 
@@ -30,8 +28,6 @@ mod system;
 mod theme;
 mod ui;
 mod update;
-
-const SPLIT_DELAY_FRAMES: u32 = 20;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
