@@ -4,8 +4,8 @@ Supports Green Orange and White Vanilla.
 
 [DOWNLOAD](https://github.com/lily-and-doll/ZeroSplitter/releases)
 
-<img width="302" height="682" alt="zerosplitter_BjsRefSLvF" src="https://github.com/user-attachments/assets/9ad379b2-5a8c-48bb-ae3f-423f39c98661" />
-<img width="302" height="682" alt="zerosplitter_vVeE4jqNXy" src="https://github.com/user-attachments/assets/b0e8cc7a-2ef4-4f2b-b42c-296c3f124acf" />
+<img width="1010" height="791" alt="Image of the Zerosplitter main interface with all columns turned on" src="https://github.com/user-attachments/assets/2403d24b-5435-49e2-82ff-a1d995e1dda8" />
+
 
 
 # How to use
@@ -33,19 +33,17 @@ Press the plus button to add a new category.
 
 Currently the only way to delete categories is by manually dropping them from the database, but you can rename them.
 
-# Toggles
-The "relative" button switches the display between showing your score per split or your running total up to each split.
-Turn on relative mode to see how much better or worse you did each split versus your PB run. Turn off relative mode
-to see how far ahead or behind you are versus your PB run.
-
-The relative button only changes the display, not how the data is saved: toggle it as much as you like, even mid-run.
-
-The Best Splits button switches the left-hand score display between your best score for a split or the splits of your PB.
-
-The Names button switches the split names between numbers (1-2) and names (Cloudoos). White Vanilla only.
-
 # Options
 The gear button in the top right opens up the options menu. 
+
+## Columns
+Use the check boxes to turn columns of data on and off on the main screen. You can pick between a variety of different displays for your score, as well as some
+additional statistics like rank. You can have as many or as few columns enabled at once as you like. Hover over some of the column selectors for more details
+on what they mean.
+
+The config file lets you set the default columns that will be selected when you launch the program.
+
+## Import
 You can import previously recorded runs by putting a category name and a list of scores into the two boxes.
 Seperate each score with a comma and space like shown in the hint.
 
