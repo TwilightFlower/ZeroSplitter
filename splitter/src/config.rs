@@ -4,7 +4,7 @@ use std::{
 	sync::OnceLock,
 };
 
-use crate::{VERSION, ZeroSplitter};
+use crate::{VERSION, ZeroSplitter, theme::DARK_GREEN};
 
 use eframe::egui::{Context, Id, RichText, Separator, TextEdit, ViewportBuilder, ViewportId};
 use toml::{Table, Value};
@@ -121,32 +121,50 @@ impl ZeroSplitter {
 						ui.add(Separator::default().horizontal())
 					});
 
-					let mut col_checks = vec![false; 17];
+					ui.colored_label(DARK_GREEN, "Hover each column checkbox for descriptions");
+
+					let mut col_checks = vec![false; 19];
 					for col in self.options.columns_order.iter() {
 						col_checks[*col] = true
 					}
 
 					// TODO: don't do this
 					ui.checkbox(col_checks.get_mut(0).unwrap(), "names");
-					ui.checkbox(col_checks.get_mut(1).unwrap(), "best");
-					ui.checkbox(col_checks.get_mut(2).unwrap(), "summed best");
-					ui.checkbox(col_checks.get_mut(3).unwrap(), "diff");
-					ui.checkbox(col_checks.get_mut(4).unwrap(), "summed diff");
-					ui.checkbox(col_checks.get_mut(5).unwrap(), "gold diff");
-					ui.checkbox(col_checks.get_mut(6).unwrap(), "summed gold diff");
-					ui.checkbox(col_checks.get_mut(7).unwrap(), "score");
-					ui.checkbox(col_checks.get_mut(8).unwrap(), "summed score");
-					ui.checkbox(col_checks.get_mut(9).unwrap(), "pattern rank");
-					ui.checkbox(col_checks.get_mut(10).unwrap(), "dynamic rank");
-					ui.checkbox(col_checks.get_mut(11).unwrap(), "mult (WV)");
-					ui.checkbox(col_checks.get_mut(12).unwrap(), "time bonus (WV)");
-					ui.checkbox(col_checks.get_mut(13).unwrap(), "time (WV)");
-					ui.checkbox(col_checks.get_mut(14).unwrap(), "time (frames) (WV)");
-					ui.checkbox(col_checks.get_mut(15).unwrap(), "coldframes (WV)")
+					ui.checkbox(col_checks.get_mut(1).unwrap(), "best")
+						.on_hover_text("Your best score for each split");
+					ui.checkbox(col_checks.get_mut(2).unwrap(), "summed best")
+						.on_hover_text("Your best ever total score at this split");
+					ui.checkbox(col_checks.get_mut(3).unwrap(), "PB")
+						.on_hover_text("The score you got in each split of your PB");
+					ui.checkbox(col_checks.get_mut(4).unwrap(), "summed PB")
+						.on_hover_text("The total score you had at each split of your PB");
+					ui.checkbox(col_checks.get_mut(5).unwrap(), "diff").on_hover_text(
+						"The difference between your split score and the score for this split in your PB",
+					);
+					ui.checkbox(col_checks.get_mut(6).unwrap(), "summed diff")
+						.on_hover_text(
+							"The difference between your total score and the total score at this split in your PB",
+						);
+					ui.checkbox(col_checks.get_mut(7).unwrap(), "best diff").on_hover_text(
+						"The difference between your split score and your best ever score for this split",
+					);
+					ui.checkbox(col_checks.get_mut(8).unwrap(), "summed best diff")
+						.on_hover_text(
+							"The difference between your total score and your best ever total score at this split",
+						);
+					ui.checkbox(col_checks.get_mut(9).unwrap(), "score");
+					ui.checkbox(col_checks.get_mut(10).unwrap(), "summed score");
+					ui.checkbox(col_checks.get_mut(11).unwrap(), "pattern rank");
+					ui.checkbox(col_checks.get_mut(12).unwrap(), "dynamic rank");
+					ui.checkbox(col_checks.get_mut(13).unwrap(), "mult (WV)");
+					ui.checkbox(col_checks.get_mut(14).unwrap(), "time bonus (WV)");
+					ui.checkbox(col_checks.get_mut(15).unwrap(), "time (WV)");
+					ui.checkbox(col_checks.get_mut(16).unwrap(), "time (frames) (WV)");
+					ui.checkbox(col_checks.get_mut(17).unwrap(), "coldframes (WV)")
 						.on_hover_text(
 							"The number of frames the time bonus countdown was paused due to killing all enemies",
 						);
-					ui.checkbox(col_checks.get_mut(16).unwrap(), "mult drops (GO)");
+					ui.checkbox(col_checks.get_mut(18).unwrap(), "mult drops (GO)");
 
 					self.options.columns_order = col_checks
 						.iter()

@@ -34,7 +34,7 @@ impl Default for Options {
 			show_gold_split: true,
 			decorations: true,
 			show_options_menu: false,
-			columns_order: vec![0, 1, 3, 7],
+			columns_order: vec![0, 1, 5, 9],
 		}
 	}
 }
@@ -265,10 +265,12 @@ impl ZeroSplitter {
 					"names",
 					"best",
 					"sum best",
+					"PB",
+					"sum PB",
 					"diff",
 					"sum diff",
-					"gold diff",
-					"sum gold diff",
+					"best diff",
+					"sum best diff",
 					"score",
 					"sum score",
 					"P rank",
@@ -320,6 +322,18 @@ impl ZeroSplitter {
 					let summed_gold_col = Box::new(|ui: &mut Ui| {
 						if this_synthetic.summed_gold_split > 0 {
 							ui.colored_label(GREEN, this_synthetic.summed_gold_split.to_string());
+						}
+					});
+
+					let pb_col = Box::new(|ui: &mut Ui| {
+						if this_synthetic.gold_split > 0 {
+							ui.colored_label(GREEN, this_synthetic.pb_split.to_string());
+						}
+					});
+
+					let summed_pb_col = Box::new(|ui: &mut Ui| {
+						if this_synthetic.gold_split > 0 {
+							ui.colored_label(GREEN, this_synthetic.summed_pb_split.to_string());
 						}
 					});
 
@@ -490,6 +504,8 @@ impl ZeroSplitter {
 						names_col,
 						gold_col,
 						summed_gold_col,
+						pb_col,
+						summed_pb_col,
 						diff_col,
 						summed_diff_col,
 						gold_diff_col,
