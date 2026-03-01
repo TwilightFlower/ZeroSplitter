@@ -107,127 +107,139 @@ impl ZeroSplitter {
 			ViewportBuilder::default().with_title("Options"),
 			|ctx, _| {
 				eframe::egui::CentralPanel::default().show(ctx, |ui| {
-					if CONFIG.get().unwrap().check_for_updates {
-						// UPDATER
+					eframe::egui::ScrollArea::both().show(ui, |ui| {
+						if CONFIG.get().unwrap().check_for_updates {
+							// UPDATER
+							ui.horizontal(|ui| {
+								ui.label(RichText::new("Updater").color(GREEN).heading());
+								ui.add(Separator::default().horizontal())
+							});
+							ui.horizontal(|ui| {
+								let update_label_id = Id::new("update_label");
+								if ui.button("Check for updates").clicked() {
+									ctx.data_mut(|data| {
+										data.insert_temp(
+											update_label_id,
+											match check_for_updates() {
+												Ok(Some(url)) => format!("Update avaliable - {url}"),
+												Ok(None) => format!("Up to date - {VERSION}"),
+												Err(e) => format!("Failed to check for update - {e:?}"),
+											},
+										)
+									});
+								}
+								ui.label(
+									ctx.data(|data| data.get_temp::<String>(update_label_id))
+										.unwrap_or_default(),
+								);
+							});
+						};
+						// EXTRA COLUMNS
 						ui.horizontal(|ui| {
-							ui.label(RichText::new("Updater").color(GREEN).heading());
+							ui.label(RichText::new("Column Selector").color(GREEN).heading());
 							ui.add(Separator::default().horizontal())
 						});
-						ui.horizontal(|ui| {
-							let update_label_id = Id::new("update_label");
-							if ui.button("Check for updates").clicked() {
-								ctx.data_mut(|data| {
-									data.insert_temp(
-										update_label_id,
-										match check_for_updates() {
-											Ok(Some(url)) => format!("Update avaliable - {url}"),
-											Ok(None) => format!("Up to date - {VERSION}"),
-											Err(e) => format!("Failed to check for update - {e:?}"),
-										},
-									)
-								});
-							}
-							ui.label(
-								ctx.data(|data| data.get_temp::<String>(update_label_id))
-									.unwrap_or_default(),
+
+						ui.colored_label(DARK_GREEN, "Hover each column checkbox for descriptions");
+
+						let mut col_checks = vec![false; 19];
+						for col in self.options.columns_order.iter() {
+							col_checks[*col] = true
+						}
+
+						// TODO: don't do this
+						ui.checkbox(col_checks.get_mut(0).unwrap(), "names");
+						ui.checkbox(col_checks.get_mut(1).unwrap(), "best")
+							.on_hover_text("Your best score for each split");
+						ui.checkbox(col_checks.get_mut(2).unwrap(), "summed best")
+							.on_hover_text("Your best ever total score at this split");
+						ui.checkbox(col_checks.get_mut(3).unwrap(), "PB")
+							.on_hover_text("The score you got in each split of your PB");
+						ui.checkbox(col_checks.get_mut(4).unwrap(), "summed PB")
+							.on_hover_text("The total score you had at each split of your PB");
+						ui.checkbox(col_checks.get_mut(5).unwrap(), "diff").on_hover_text(
+							"The difference between your split score and the score for this split in your PB",
+						);
+						ui.checkbox(col_checks.get_mut(6).unwrap(), "summed diff")
+							.on_hover_text(
+								"The difference between your total score and the total score at this split in your PB",
 							);
+						ui.checkbox(col_checks.get_mut(7).unwrap(), "best diff").on_hover_text(
+							"The difference between your split score and your best ever score for this split",
+						);
+						ui.checkbox(col_checks.get_mut(8).unwrap(), "summed best diff")
+							.on_hover_text(
+								"The difference between your total score and your best ever total score at this split",
+							);
+						ui.checkbox(col_checks.get_mut(9).unwrap(), "score");
+						ui.checkbox(col_checks.get_mut(10).unwrap(), "summed score");
+						ui.checkbox(col_checks.get_mut(11).unwrap(), "pattern rank");
+						ui.checkbox(col_checks.get_mut(12).unwrap(), "dynamic rank");
+						ui.checkbox(col_checks.get_mut(13).unwrap(), "mult (WV)");
+						ui.checkbox(col_checks.get_mut(14).unwrap(), "time bonus (WV)");
+						ui.checkbox(col_checks.get_mut(15).unwrap(), "time (WV)");
+						ui.checkbox(col_checks.get_mut(16).unwrap(), "time (frames) (WV)");
+						ui.checkbox(col_checks.get_mut(17).unwrap(), "coldframes (WV)")
+							.on_hover_text(
+								"The number of frames the time bonus countdown was paused due to killing all enemies",
+							);
+						ui.checkbox(col_checks.get_mut(18).unwrap(), "mult drops (GO)");
+
+						self.options.columns_order = col_checks
+							.iter()
+							.enumerate()
+							.filter_map(|(i, b)| b.then_some(i))
+							.collect();
+
+						// IMPORTER
+						ui.horizontal(|ui| {
+							ui.label(RichText::new("Importer").color(GREEN).heading());
+							ui.add(Separator::default().horizontal())
 						});
-					};
-					// EXTRA COLUMNS
-					ui.horizontal(|ui| {
-						ui.label(RichText::new("Column Selector").color(GREEN).heading());
-						ui.add(Separator::default().horizontal())
-					});
+						// Category name
+						let category_name_id = ui.label("Category name").id;
+						let mut category_name = ctx
+							.data(|data| data.get_temp::<String>(category_name_id))
+							.unwrap_or_default();
+						ui.add(TextEdit::singleline(&mut category_name));
+						ctx.data_mut(|data| data.insert_temp(category_name_id, category_name.clone()));
 
-					ui.colored_label(DARK_GREEN, "Hover each column checkbox for descriptions");
+						// Split data
+						let splits_data_id = ui.label("Split scores").id;
+						let mut run_string = ctx
+							.data(|data| data.get_temp::<String>(splits_data_id))
+							.unwrap_or_default();
+						ui.add(if self.options.import_summed {
+							TextEdit::multiline(&mut run_string)
+								.hint_text("111, 333, 666, 1110, 1665, 2331, 3108, 3996")
+						} else {
+							TextEdit::multiline(&mut run_string).hint_text("111, 222, 333, 444, 555, 666, 777, 888")
+						});
+						ctx.data_mut(|data| data.insert_temp(splits_data_id, run_string.clone()));
 
-					let mut col_checks = vec![false; 19];
-					for col in self.options.columns_order.iter() {
-						col_checks[*col] = true
-					}
+						ui.checkbox(&mut self.options.import_summed, "Import summed score");
 
-					// TODO: don't do this
-					ui.checkbox(col_checks.get_mut(0).unwrap(), "names");
-					ui.checkbox(col_checks.get_mut(1).unwrap(), "best")
-						.on_hover_text("Your best score for each split");
-					ui.checkbox(col_checks.get_mut(2).unwrap(), "summed best")
-						.on_hover_text("Your best ever total score at this split");
-					ui.checkbox(col_checks.get_mut(3).unwrap(), "PB")
-						.on_hover_text("The score you got in each split of your PB");
-					ui.checkbox(col_checks.get_mut(4).unwrap(), "summed PB")
-						.on_hover_text("The total score you had at each split of your PB");
-					ui.checkbox(col_checks.get_mut(5).unwrap(), "diff").on_hover_text(
-						"The difference between your split score and the score for this split in your PB",
-					);
-					ui.checkbox(col_checks.get_mut(6).unwrap(), "summed diff")
-						.on_hover_text(
-							"The difference between your total score and the total score at this split in your PB",
-						);
-					ui.checkbox(col_checks.get_mut(7).unwrap(), "best diff").on_hover_text(
-						"The difference between your split score and your best ever score for this split",
-					);
-					ui.checkbox(col_checks.get_mut(8).unwrap(), "summed best diff")
-						.on_hover_text(
-							"The difference between your total score and your best ever total score at this split",
-						);
-					ui.checkbox(col_checks.get_mut(9).unwrap(), "score");
-					ui.checkbox(col_checks.get_mut(10).unwrap(), "summed score");
-					ui.checkbox(col_checks.get_mut(11).unwrap(), "pattern rank");
-					ui.checkbox(col_checks.get_mut(12).unwrap(), "dynamic rank");
-					ui.checkbox(col_checks.get_mut(13).unwrap(), "mult (WV)");
-					ui.checkbox(col_checks.get_mut(14).unwrap(), "time bonus (WV)");
-					ui.checkbox(col_checks.get_mut(15).unwrap(), "time (WV)");
-					ui.checkbox(col_checks.get_mut(16).unwrap(), "time (frames) (WV)");
-					ui.checkbox(col_checks.get_mut(17).unwrap(), "coldframes (WV)")
-						.on_hover_text(
-							"The number of frames the time bonus countdown was paused due to killing all enemies",
-						);
-					ui.checkbox(col_checks.get_mut(18).unwrap(), "mult drops (GO)");
-
-					self.options.columns_order = col_checks
-						.iter()
-						.enumerate()
-						.filter_map(|(i, b)| b.then_some(i))
-						.collect();
-
-					// IMPORTER
-					ui.horizontal(|ui| {
-						ui.label(RichText::new("Importer").color(GREEN).heading());
-						ui.add(Separator::default().horizontal())
-					});
-					// Category name
-					let category_name_id = ui.label("Category name").id;
-					let mut category_name = ctx
-						.data(|data| data.get_temp::<String>(category_name_id))
-						.unwrap_or_default();
-					ui.add(TextEdit::singleline(&mut category_name));
-					ctx.data_mut(|data| data.insert_temp(category_name_id, category_name.clone()));
-
-					// Split data
-					let splits_data_id = ui.label("Split scores").id;
-					let mut run_string = ctx
-						.data(|data| data.get_temp::<String>(splits_data_id))
-						.unwrap_or_default();
-					ui.add(TextEdit::multiline(&mut run_string).hint_text("111, 222, 333, 444, 555, 666, 777, 888"));
-					ctx.data_mut(|data| data.insert_temp(splits_data_id, run_string.clone()));
-
-					if ui.button("IMPORT").clicked() {
-						let splits = run_string
-							.split(", ")
-							.map(|s| s.parse().unwrap_or_default())
-							.collect::<Vec<i32>>();
-						match self.db.import_run(splits.clone(), &category_name) {
-							Ok(_) => {
-								println!(
-									"Successfully imported run with {} splits and total score {}",
-									splits.len(),
-									splits.iter().sum::<i32>()
-								);
-								run_string.clear();
-							}
-							Err(err) => println!("Import failed: {err}"),
+						if ui.button("IMPORT").clicked() {
+							let splits = run_string
+								.split(", ")
+								.map(|s| s.parse().unwrap_or_default())
+								.collect::<Vec<i32>>();
+							match self
+								.db
+								.import_run(splits.clone(), &category_name, self.options.import_summed)
+							{
+								Ok(_) => {
+									println!(
+										"Successfully imported run with {} splits and total score {}",
+										splits.len(),
+										splits.iter().sum::<i32>()
+									);
+									run_string.clear();
+								}
+								Err(err) => println!("Import failed: {err}"),
+							};
 						};
-					};
+					});
 				});
 
 				if ctx.input(|i| i.viewport().close_requested()) {

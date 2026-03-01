@@ -24,6 +24,7 @@ pub struct Options {
 	pub decorations: bool,
 	pub show_options_menu: bool,
 	pub columns_order: Vec<usize>,
+	pub import_summed: bool,
 }
 
 impl Default for Options {
@@ -35,6 +36,7 @@ impl Default for Options {
 			decorations: true,
 			show_options_menu: false,
 			columns_order: vec![0, 1, 5, 9],
+			import_summed: false,
 		}
 	}
 }
@@ -530,7 +532,7 @@ impl ZeroSplitter {
 	}
 }
 
-fn running_total<T>(mut input: Vec<T>) -> Vec<T>
+pub fn running_total<T>(mut input: Vec<T>) -> Vec<T>
 where
 	T: Add<Output = T> + Copy + Default,
 {

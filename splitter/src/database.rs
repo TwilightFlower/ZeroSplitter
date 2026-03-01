@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use itertools::Itertools;
 use log::error;
 use rusqlite::{
 	Connection, Result, ToSql, params,
@@ -320,7 +321,16 @@ impl Database {
 		)
 	}
 
-	pub fn import_run(&self, splits: Vec<i32>, category_name: &String) -> Result<()> {
+	pub fn import_run(&self, splits: Vec<i32>, category_name: &String, input_is_summed: bool) -> Result<()> {
+		let splits = if input_is_summed {
+			[0].into_iter()
+				.chain(splits.into_iter())
+				.tuple_windows::<(_, _)>()
+				.map(|(a, b)| b - a)
+				.collect()
+		} else {
+			splits
+		};
 		transaction!(self.conn, {
 			let category_id =
 				self.conn
@@ -388,7 +398,29 @@ mod tests {
 		let db = Database::init()?;
 
 		println!("Importing run...");
-		db.import_run(vec![10, 20, 30, 40], &"default".to_string())?;
+		db.import_run(vec![10, 20, 30, 40], &"default".to_string(), false)?;
+
+		let mut categories = crate::CategoryManager {
+			categories: vec![],
+			current: 0,
+			comparison_cache: vec![],
+			golds_cache: vec![],
+		};
+		categories.load(&db);
+
+		println!("Getting PB...");
+		let pb = db.get_pb_run(&categories)?;
+
+		assert!(pb.0 == vec![10, 20, 30, 40]);
+		Ok(())
+	}
+
+	#[test]
+	fn import_and_get_pb_summed() -> Result<()> {
+		let db = Database::init()?;
+
+		println!("Importing run...");
+		db.import_run(vec![10, 30, 60, 100], &"default".to_string(), true)?;
 
 		let mut categories = crate::CategoryManager {
 			categories: vec![],
