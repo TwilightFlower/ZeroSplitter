@@ -232,7 +232,11 @@ impl ZeroSplitter {
 									println!(
 										"Successfully imported run with {} splits and total score {}",
 										splits.len(),
-										splits.iter().sum::<i32>()
+										if self.options.import_summed {
+											splits.iter().last().unwrap()
+										} else {
+											&splits.iter().sum::<i32>()
+										}
 									);
 									run_string.clear();
 								}
