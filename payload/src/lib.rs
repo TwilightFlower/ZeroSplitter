@@ -110,6 +110,7 @@ fn get_frame_data() -> FrameData {
 	let timer_wave_frames = read_var(c"timer_wave_frames").unwrap().value as u8;
 	let timer_wave_hotframes = read_var(c"timer_wave_hotframes").unwrap().value as u32;
 	let timer_wave_bonus = read_var(c"timer_wave_bonus").unwrap().value as u32;
+	let special_mode = read_var(c"special_mode").unwrap().value as u8;
 	FrameData {
 		score_p1: score_p1 as i32,
 		score_p2: score_p2 as i32,
@@ -127,6 +128,8 @@ fn get_frame_data() -> FrameData {
 		timer_wave_frames,
 		timer_wave_hotframes,
 		timer_wave_bonus,
+		special_mode,
+		_padding: 0
 	}
 }
 

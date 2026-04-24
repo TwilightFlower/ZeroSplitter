@@ -21,6 +21,8 @@ pub struct FrameData {
 	pub timer_wave_frames: u8,
 	pub timer_wave_hotframes: u32,
 	pub timer_wave_bonus: u32,
+	pub special_mode: u8,
+	pub _padding: u8
 }
 
 impl FrameData {

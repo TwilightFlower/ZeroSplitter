@@ -213,8 +213,8 @@ impl ZeroSplitter {
 
 	fn update_whitevanilla(&mut self, frame: FrameData) {
 		let last_frame = self.last_frame;
-		// Skip update if current category isn't White Vanilla or if on menu
-		if self.categories.current().mode != Gamemode::WhiteVanilla || frame.is_menu() {
+		// Skip update if current category isn't White Vanilla or if on menu or if in infinity
+		if self.categories.current().mode != Gamemode::WhiteVanilla || frame.is_menu() || frame.special_mode == 1 {
 			return;
 		}
 

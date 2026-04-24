@@ -37,7 +37,7 @@ macro_rules! transaction {
 	}};
 }
 
-const CURRENT_SCHEMA_VERSION: i32 = 5;
+const CURRENT_SCHEMA_VERSION: i32 = 6;
 
 impl Database {
 	pub fn init() -> Result<Self> {
@@ -240,7 +240,7 @@ impl Database {
 
 	fn migrate(&self, schema_version: i32) {
 		println!("Migrating database from {schema_version} to {CURRENT_SCHEMA_VERSION}");
-
+		self.conn.execute(&format!("VACUUM INTO \"backup_{schema_version}.db3\""), ()).unwrap();
 		self.conn.execute("BEGIN TRANSACTION", ()).unwrap();
 
 		let mut current_schema = schema_version;
@@ -267,6 +267,10 @@ impl Database {
 					4 => {
 						self.migrate4to5()?;
 						current_schema = 5
+					}
+					5 => {
+						self.migrate5to6()?;
+						current_schema = 6
 					}
 					_ => Err(rusqlite::Error::InvalidQuery)?,
 				};
@@ -318,6 +322,19 @@ impl Database {
 			"ALTER TABLE splits ADD COLUMN time_frames INTEGER;
 		ALTER TABLE splits ADD COLUMN time_bonus INTEGER;
 		ALTER TABLE splits ADD COLUMN time_coldframes INTEGER;",
+		)
+	}
+
+	fn migrate5to6(&self) -> Result<()> {
+		println!("Migrating schema 5 to 6...");
+		self.conn.pragma_update(Some("main"), "user_version", 6)?;
+		self.conn.execute_batch(
+			"DELETE FROM runs
+				WHERE ROWID IN (
+				SELECT runs.ROWID
+				FROM splits JOIN runs ON splits.run_id = runs.id
+				WHERE split_num = 0 AND score > 30000 AND final = 1
+				)",
 		)
 	}
 
