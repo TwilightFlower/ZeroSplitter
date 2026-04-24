@@ -1,16 +1,27 @@
 [package]
 name = "zerosplitter"
-version = "0.1.4"
+version = "0.4.3"
 edition = "2024"
 
 [dependencies]
 bytemuck = "1"
 common = {path = "../common"}
-eframe = "0.31"
 pretty_env_logger = "0.5"
 log = "0.4"
 serde = {version = "1.0", features = ["derive"]}
 serde_json = "1.0"
+rusqlite = { version = "0.37.0", features = ["bundled"] }
+toml = "0.9.8"
+reqwest = { version = "0.12.24", features = ["blocking", "json"] }
+semver = "1.0.27"
+egui_extras = "0.33.3"
+egui = "0.33.3"
+itertools = "0.14.0"
+
+[dependencies.eframe]
+version = "0.33.3"
+default-features = false
+features = ["default_fonts", "glow"]
 
 [dependencies.windows]
 version = "0.60"
@@ -22,3 +33,6 @@ features = [
 	"Win32_System_Memory",
 	"Win32_Security"
 ]
+
+[build-dependencies]
+winresource = "0.1.27"

@@ -1,6 +1,5 @@
 use std::{
 	env,
-	fs::{self, File},
 	net::UdpSocket,
 	sync::{
 		OnceLock,
@@ -12,34 +11,44 @@ use std::{
 
 use common::FrameData;
 use eframe::{
-	App, Frame, NativeOptions,
-	egui::{
-		Align, CentralPanel, Color32, ComboBox, Context, IconData, Id, Key, Layout, Sides, ThemePreference,
-		ViewportBuilder, ViewportId,
-	},
+	NativeOptions,
+	egui::{Context, IconData, ThemePreference, ViewportBuilder},
 };
-use log::{error, warn};
+use log::{debug, error};
 use serde::{Deserialize, Serialize};
 
-mod hook;
-mod system;
-mod ui;
+use crate::{app::Options, config::CONFIG, database::Database, run::Run, theme::zeroranger_visuals};
 
-const DARK_GREEN: Color32 = Color32::from_rgb(0, 0x4f, 0x4d);
-const GREEN: Color32 = Color32::from_rgb(0, 0x94, 0x79);
-const LIGHT_ORANGE: Color32 = Color32::from_rgb(0xff, 0xc0, 0x73);
-const DARK_ORANGE: Color32 = Color32::from_rgb(0xff, 0x80, 0);
+mod app;
+mod config;
+mod database;
+mod hook;
+mod run;
+mod system;
+mod theme;
+mod ui;
+mod update;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 static EGUI_CTX: OnceLock<Context> = OnceLock::new();
 
 fn main() {
+	config::load_config().unwrap();
+	let zoom_level = CONFIG.get().unwrap().zoom_level;
+	#[cfg(debug_assertions)]
+	unsafe {
+		env::set_var("RUST_BACKTRACE", "1");
+	}
+
 	pretty_env_logger::init();
 
 	let options = NativeOptions {
 		viewport: ViewportBuilder::default()
-			.with_inner_size([300., 300.])
+			.with_inner_size([300.0 * zoom_level, 300.0 * zoom_level])
 			.with_icon(IconData::default())
 			.with_title("ZeroSplitter"),
+
 		..Default::default()
 	};
 
@@ -53,6 +62,8 @@ fn main() {
 		Box::new(|c| {
 			let _ = EGUI_CTX.set(c.egui_ctx.clone());
 			c.egui_ctx.set_theme(ThemePreference::Dark);
+			c.egui_ctx.set_visuals(zeroranger_visuals());
+			c.egui_ctx.set_zoom_factor(CONFIG.get().unwrap().zoom_level);
 			Ok(Box::new(ZeroSplitter::load(rx)))
 		}),
 	)
@@ -80,386 +91,468 @@ fn ipc_thread(channel: Sender<FrameData>) {
 }
 
 struct ZeroSplitter {
-	categories: Vec<Category>,
-	current_category: usize,
+	categories: CategoryManager,
 	data_source: Receiver<FrameData>,
 	last_frame: FrameData,
-	current_run: Run,
-	current_split: Option<usize>,
-	current_split_score_offset: i32,
+	run: Run,
 	waiting_for_category: bool,
 	waiting_for_rename: bool,
 	waiting_for_confirm: bool,
-	dialog_rx: Receiver<String>,
-	dialog_tx: Sender<String>,
-	comparison: Category,
+	dialog_rx: Receiver<Option<EntryDialogData>>,
+	dialog_tx: Sender<Option<EntryDialogData>>,
+	split_delay: Option<u32>,
+	start_delay: Option<u32>,
+	db: Database,
+	options: Options,
 }
 
 impl ZeroSplitter {
-	fn new(data_source: Receiver<FrameData>) -> Self {
+	fn new(data_source: Receiver<FrameData>, db: Database) -> Self {
 		let (tx, rx) = mpsc::channel();
-		let mut default_categories = Vec::new();
-		default_categories.push(Category::new("Type-C".to_string()));
-		default_categories.push(Category::new("Type-B".to_string()));
-		Self {
-			categories: default_categories,
+		let mut zerosplitter = Self {
+			categories: CategoryManager::init(),
 			data_source,
-			last_frame: Default::default(),
-			current_category: 0,
-			current_run: Default::default(),
-			current_split: None,
-			current_split_score_offset: 0,
+			last_frame: FrameData::default(),
+			run: Run::Inactive,
 			dialog_rx: rx,
 			dialog_tx: tx,
 			waiting_for_category: false,
 			waiting_for_rename: false,
 			waiting_for_confirm: false,
-			comparison: Category::new("<null>".to_string()),
-		}
+			split_delay: None,
+			start_delay: None,
+			db,
+			options: Default::default(),
+		};
+
+		zerosplitter.categories.load(&zerosplitter.db).unwrap();
+		zerosplitter.options.columns_order = CONFIG.get().unwrap().default_columns.clone();
+
+		zerosplitter
 	}
 
 	fn load(data_source: Receiver<FrameData>) -> Self {
-		let data_path = env::current_exe()
-			.expect("Could not get program directory")
-			.with_file_name("zs_data.json");
+		let db = Database::init().unwrap();
 
-		match fs::exists(&data_path) {
-			Ok(true) => (),
-			Ok(false) => return Self::new(data_source),
-			Err(e) => {
-				warn!("Could not tell if data file exists: {}", e);
-				return Self::new(data_source);
-			}
-		}
-
-		match File::open(&data_path) {
-			Ok(file) => {
-				let data: Vec<Category> = serde_json::from_reader(file).expect("Loading data");
-				if data.is_empty() {
-					Self::new(data_source)
-				} else {
-					Self {
-						current_category: 0,
-						categories: data,
-						..Self::new(data_source)
-					}
-				}
-			}
-			Err(e) => panic!("Could not open extant data file at {:?}: {}", &data_path, e),
-		}
+		Self::new(data_source, db.clone())
 	}
 
 	fn save_splits(&mut self) {
-		self.categories[self.current_category].update_from_run(&self.current_run);
+		if self.run.is_active() && self.run.scores().unwrap()[0] > 0 {
+			debug!("Saving splits");
 
-		let data_path = env::current_exe()
-			.expect("Could not get program directory")
-			.with_file_name("zs_data.json");
-		let file = match File::create(&data_path) {
-			Ok(file) => file,
-			Err(err) => {
-				error!("Could not save: Could not open data file {:?}: {}", &data_path, err);
-				return;
+			if let Err(err) = self.db.insert_run(&self.categories, &self.run) {
+				error!("Error writing run to database: {err}");
 			}
-		};
-
-		if let Err(err) = serde_json::to_writer_pretty(file, &self.categories) {
-			error!("Error writing save: {}", err);
 		}
 	}
 
 	fn update_frame(&mut self, frame: FrameData) {
-		// WV not yet implemented, idk if it'll crash or not
-		if frame.difficulty == 0 {
-			// Reset if we just left the menu or returned to 1-1
-			if frame.stage != self.last_frame.stage && (self.last_frame.is_menu() || frame.is_first_stage()) {
-				self.reset();
-			}
-
-			if !frame.is_menu() {
-				let frame_split = (frame.stage - 1 - frame.game_loop) as usize;
-
-				if frame_split >= 8 {
-					// TLB or credits
-					return;
-				}
-
-				// Split if necessary
-				if frame.stage != self.last_frame.stage {
-					self.current_split = Some(frame_split);
-					self.current_split_score_offset = self.last_frame.total_score();
-					self.save_splits();
-				}
-
-				// If our score got reset by a continue, fix the score offset.
-				if self.current_split_score_offset > frame.total_score() {
-					self.current_split_score_offset = 0;
-				}
-
-				// Update run and split scores
-				self.current_run.score = frame.total_score();
-				let split_score = frame.total_score() - self.current_split_score_offset;
-				self.current_run.splits[frame_split] = split_score;
-			} else {
-				// End the run if we're back on the menu
-				self.end_run();
-			}
+		if self.run.is_active() && frame.is_menu() {
+			self.end_run();
 		}
-
+		// Difficulty is ZR-speak for gamemode
+		if frame.difficulty == 0 {
+			self.update_greenorange(frame);
+		} else if frame.difficulty == -1 {
+			self.update_whitevanilla(frame);
+		} else if frame.difficulty == 1 {
+			// Black Onion placeholder
+		}
 		self.last_frame = frame;
 	}
 
+	fn update_greenorange(&mut self, frame: FrameData) {
+		// Skip update if current category isn't Green Orange or if on menu
+		if self.categories.current().mode != Gamemode::GreenOrange || frame.is_menu() {
+			return;
+		}
+
+		let frame_split = frame
+			.stage
+			.checked_sub(1)
+			.unwrap_or(0)
+			.checked_sub(frame.game_loop)
+			.unwrap_or(0) as usize;
+
+		// Reset if we just left the menu or returned to 1-1
+		if frame.stage != self.last_frame.stage && (self.last_frame.is_menu() || frame.is_first_stage()) {
+			self.reset();
+			self.run.start(frame);
+			self.run.set_split(frame_split).unwrap();
+			self.categories.refresh_caches(&self.db).unwrap();
+		}
+
+		if !frame.is_menu() && self.run.is_active() {
+			if frame_split >= 8 {
+				// TLB or credits
+				return;
+			}
+
+			// check for mult halving, second conditional is for odd multiplier
+			if frame.multiplier_one + 10 == (self.last_frame.multiplier_one + 10) / 2
+				|| frame.multiplier_one + 9 == (self.last_frame.multiplier_one + 10) / 2
+			{
+				dbg!(frame.multiplier_one, self.last_frame.multiplier_one);
+				self.run.bump_mult_drops();
+			}
+
+			// Split if necessary
+			if (frame_split > self.run.current_split().unwrap()) && !self.last_frame.is_menu() {
+				self.run.split().unwrap();
+			}
+
+			// Update run and split scores
+			self.run.update(frame).unwrap();
+		} else {
+			// End the run if we're back on the menu
+			// TODO make certain this is unreachable?
+			self.end_run();
+		}
+	}
+
+	fn update_whitevanilla(&mut self, frame: FrameData) {
+		let last_frame = self.last_frame;
+		// Skip update if current category isn't White Vanilla or if on menu or if in infinity
+		if self.categories.current().mode != Gamemode::WhiteVanilla || frame.is_menu() || frame.special_mode == 1 {
+			return;
+		}
+
+		// Reset if we returned to 1-1
+		if frame.total_score() == 0 && last_frame.total_score() > 0 || last_frame.is_menu() {
+			self.reset();
+			self.start_delay = Some(1);
+		}
+
+		// Start run the frame after reset
+		if let Some(start_delay) = self.start_delay {
+			if start_delay >= 1 {
+				self.start_delay = Some(start_delay - 1)
+			} else {
+				self.run.start(frame);
+				self.run
+					.set_split(match frame.stage {
+						1 => 0,
+						2 => 5,
+						3 => 12,
+						4 => 19,
+						_ => panic!("Stage out of bounds! {}", frame.stage),
+					})
+					.unwrap();
+				self.categories.refresh_caches(&self.db).unwrap();
+				self.start_delay = None;
+				return;
+			}
+		}
+
+		// Run in progress
+		if !frame.is_menu() && !(self.run == Run::Inactive) {
+			// Operate within the 20-frame inconsistent window between splits
+			// ~Frame 18: time bonus score applied
+			if let Some(split_delay) = self.split_delay {
+				self.split_delay = Some(split_delay + 1);
+				// wait after the timer reset to get time bonus
+				if split_delay == 20 {
+					self.run.split().unwrap();
+				} else if split_delay == 60 {
+					self.run.store_mult(frame).unwrap();
+					self.split_delay = None
+				}
+			} else {
+				self.run.store_time(last_frame).unwrap();
+			}
+
+			// Split if necessary; score requirement prevents spurious splits after a reset
+			if frame.timer_wave == 0 && self.last_frame.timer_wave != 0 && frame.total_score() > 0 {
+				self.split_delay = Some(0);
+			}
+
+			// Update run and split scores
+			self.run.update(frame).unwrap();
+		} else if frame.is_menu() {
+			// End the run if we're back on the menu
+			// TODO make certain this is unreachable?
+			self.end_run();
+		}
+	}
+
 	fn reset(&mut self) {
-		self.end_run();
-		self.current_run = Default::default();
-		self.comparison = self.categories[self.current_category].clone();
+		self.save_splits();
+		self.run.reset();
 	}
 
 	fn end_run(&mut self) {
 		self.save_splits();
-		self.current_split = None;
+		self.run.end();
 	}
 }
 
-impl App for ZeroSplitter {
-	fn update(&mut self, ctx: &Context, _frame: &mut Frame) {
-		while let Ok(data) = self.data_source.try_recv() {
-			self.update_frame(data);
+#[derive(PartialEq, Eq, Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum Gamemode {
+	GreenOrange,
+	WhiteVanilla,
+	BlackOnion,
+}
+
+impl Gamemode {
+	fn splits(&self) -> usize {
+		match self {
+			Gamemode::GreenOrange => 8,
+			Gamemode::WhiteVanilla => 26,
+			Gamemode::BlackOnion => todo!(),
 		}
-
-		CentralPanel::default().show(ctx, |ui| {
-			ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-				ui.horizontal(|ui| {
-					ui.label("Category: ");
-					ComboBox::from_label("").show_index(ui, &mut self.current_category, self.categories.len(), |i| {
-						&self.categories[i].name
-					});
-					if ui.small_button("+").clicked() {
-						self.waiting_for_category = true;
-					}
-					/*if ui.button("Delete").clicked() {
-						self.waiting_for_confirm = true;
-					}*/
-					if ui.button("Rename").clicked() {
-						self.waiting_for_rename = true;
-					}
-				});
-
-				let cur_category = &self.categories[self.current_category];
-
-				for (i, split) in self.current_run.splits.iter().enumerate() {
-					let stage_n = (i & 3) + 1;
-					let loop_n = (i >> 2) + 1;
-					let best = cur_category.best_splits[i];
-					let stored_best = self.comparison.personal_best.splits[i];
-					let pb = self.comparison.personal_best.splits[i];
-
-					Sides::new().show(
-						ui,
-						|left| {
-							left.label(format!("{}-{}", loop_n, stage_n));
-
-							if best > 0 {
-								left.colored_label(GREEN, best.to_string());
-							}
-						},
-						|right| {
-							if *split != 0 || self.current_split == Some(i) {
-								let split_color = if self.current_split == Some(i) {
-									Color32::WHITE
-								} else {
-									DARK_ORANGE
-								};
-
-								right.colored_label(split_color, split.to_string());
-
-								if self.current_split != Some(i) {
-									// past split, we should show a diff
-									let diff = *split - pb;
-									let diff_color = if *split > stored_best {
-										LIGHT_ORANGE
-									} else if diff >= 0 {
-										Color32::WHITE
-									} else {
-										DARK_GREEN
-									};
-
-									if diff > 0 {
-										right.colored_label(diff_color, format!("+{}", diff));
-									} else {
-										right.colored_label(diff_color, diff.to_string());
-									}
-								}
-							} else {
-								right.colored_label(DARK_GREEN, "--");
-							}
-						},
-					);
-				}
-
-				ui.label(format!("Personal Best: {}", cur_category.personal_best.score));
-				ui.label(format!(
-					"Sum of Best: {}",
-					cur_category.best_splits.into_iter().sum::<i32>()
-				))
-			});
-		});
-
-		if self.waiting_for_category {
-			if let Ok(new_category) = self.dialog_rx.try_recv() {
-				if !new_category.is_empty() {
-					self.categories.push(Category::new(new_category));
-					self.current_category = self.categories.len() - 1;
-					self.save_splits();
-				}
-				self.waiting_for_category = false;
-			} else {
-				entry_dialog(ctx, self.dialog_tx.clone(), "Enter new category name");
-			}
-		}
-
-		if self.waiting_for_rename {
-			if let Ok(new_name) = self.dialog_rx.try_recv() {
-				if !new_name.is_empty() {
-					self.categories[self.current_category].name = new_name;
-					self.save_splits();
-				}
-				self.waiting_for_rename = false;
-			} else {
-				entry_dialog(ctx, self.dialog_tx.clone(), "Enter new name for category");
-			}
-		}
-
-		if self.waiting_for_confirm {
-			if let Ok(confirmation) = self.dialog_rx.try_recv() {
-				if confirmation == "Deleted" {
-					self.categories.remove(self.current_category);
-					self.current_category = self.current_category.saturating_sub(1);
-				}
-				self.waiting_for_confirm = false;
-			} else {
-				confirm_dialog(
-					ctx,
-					self.dialog_tx.clone(),
-					format!(
-						"Are you sure you want to delete category {}?",
-						self.categories[self.current_category].name
-					),
-				);
-			}
-		}
-	}
-
-	fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-		self.save_splits();
 	}
 }
 
-fn entry_dialog(ctx: &Context, tx: Sender<String>, msg: &'static str) {
-	let vp_builder = ViewportBuilder::default()
-		.with_title("ZeroSplitter")
-		.with_active(true)
-		.with_resizable(false)
-		.with_minimize_button(false)
-		.with_maximize_button(false)
-		.with_inner_size([200., 100.]);
-
-	ctx.show_viewport_deferred(ViewportId::from_hash_of("entry dialog"), vp_builder, move |ctx, _| {
-		if ctx.input(|input| input.viewport().close_requested()) {
-			let _ = tx.send("".to_string());
-			request_repaint();
-			return;
+impl From<i8> for Gamemode {
+	fn from(value: i8) -> Self {
+		match value {
+			-1 => Self::WhiteVanilla,
+			0 => Self::GreenOrange,
+			1 => panic!("illegal black onion detected"),
+			_ => panic!(),
 		}
-
-		let text_id = Id::new("edit text");
-		let mut edit_str = ctx.data_mut(|data| data.get_temp_mut_or_insert_with(text_id, || String::new()).clone());
-
-		CentralPanel::default().show(ctx, |ui| {
-			ui.vertical_centered_justified(|ui| {
-				ui.label(msg);
-				if ui.text_edit_singleline(&mut edit_str).lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-					let _ = tx.send(edit_str.clone());
-					request_repaint();
-				}
-			});
-		});
-
-		ctx.data_mut(|data| {
-			data.insert_temp(text_id, edit_str);
-		});
-	});
-}
-
-fn confirm_dialog(ctx: &Context, tx: Sender<String>, msg: String) {
-	let vp_builder = ViewportBuilder::default()
-		.with_title("ZeroSplitter")
-		.with_active(true)
-		.with_resizable(false)
-		.with_minimize_button(false)
-		.with_maximize_button(false)
-		.with_inner_size([200., 100.]);
-
-	ctx.show_viewport_deferred(ViewportId::from_hash_of("confirm dialog"), vp_builder, move |ctx, _| {
-		if ctx.input(|input| input.viewport().close_requested()) {
-			let _ = tx.send("".to_string());
-			request_repaint();
-			return;
-		}
-
-		CentralPanel::default().show(ctx, |ui| {
-			ui.vertical_centered_justified(|ui| {
-				ui.label(msg.clone());
-				ui.columns_const(|[left, right]| {
-					if left.button("Delete").clicked() {
-						let _ = tx.send("Deleted".to_string());
-						request_repaint();
-					} else if right.button("Cancel").clicked() {
-						let _ = tx.send("".to_string());
-						request_repaint();
-					}
-				});
-			});
-		});
-	});
-}
-
-fn request_repaint() {
-	if let Some(ctx) = EGUI_CTX.get() {
-		ctx.request_repaint_after(Duration::from_millis(100));
 	}
+}
+pub struct EntryDialogData {
+	pub textbox: String,
+	pub mode: Gamemode,
+}
+
+fn vanilla_split_names(split: usize) -> &'static str {
+	[
+		"1-1", "1-2", "1-3", "1-4", "Bonus 1", "2-1", "2-2", "2-3", "2-4", "2-5", "2-6", "Bonus 2", "3-1", "3-2",
+		"3-3", "3-4", "3-5", "3-6", "Bonus 3", "4-1", "4-2", "4-3", "4-4", "4-5", "4-6", "Stage EX",
+	][split]
+}
+
+fn vanilla_descriptive_split_names(split: usize) -> &'static str {
+	[
+		"Stage 1 Start", //0
+		"Cloudoos",
+		"Arc Adder",
+		"Catastrophy",
+		"Bonus 1",
+		"Stage 2 Start", //5
+		"Box Blockade",
+		"Snake",
+		"Artypo",
+		"Skull Taxis",
+		"2nd Apocalypse",
+		"Bonus 2",
+		"Stage 3 Start", //12
+		"Crab Landing",
+		"Plane",
+		"Crab",
+		"Tank",
+		"Grapefruit",
+		"Bonus 3",
+		"Stage 4 Start", //19
+		"Left Tunnel",
+		"Maze",
+		"Trains",
+		"Knight Ships",
+		"Orb Spewer",
+		"Stage EX",
+	][split]
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone, Copy)]
-struct Run {
+struct OldRun {
 	splits: [i32; 8],
 	score: i32,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct Category {
-	personal_best: Run,
-	best_splits: [i32; 8],
-	name: String,
+// #[derive(Debug, Serialize, Deserialize, Clone)]
+// struct Run {
+// 	splits: Vec<i32>,
+// 	score: i32,
+// 	mode: Gamemode,
+// 	active: bool
+// }
+
+// impl Run {
+// 	fn new(mode: Gamemode) -> Self {
+// 		Run {
+// 			splits: vec![0; mode.splits()],
+// 			score: 0,
+// 			mode,
+// 			active: false,
+// 		}
+// 	}
+
+// 	fn start(&mut self, category: &CategoryManager) {
+// 		if category.current().mode == self.mode {
+// 			self.splits = vec![0; self.mode.splits()];
+// 			self.score = 0;
+// 			self.active = true
+// 		}
+// 	}
+
+// 	fn stop(&mut self) {
+// 		self.active = false
+// 	}
+// }
+
+struct CategoryManager {
+	categories: Vec<Category>,
+	current: usize,
+	comparison_cache: Vec<i32>,
+	golds_cache: Vec<i32>,
 }
 
-impl Category {
-	fn new(name: String) -> Self {
-		Category {
-			personal_best: Default::default(),
-			best_splits: Default::default(),
-			name,
+impl CategoryManager {
+	fn init() -> Self {
+		CategoryManager {
+			categories: Vec::new(),
+			current: 0,
+			comparison_cache: Vec::new(),
+			golds_cache: Vec::new(),
 		}
 	}
 
-	fn update_from_run(&mut self, run: &Run) {
-		if run.score > self.personal_best.score {
-			self.personal_best = *run;
-		}
+	fn current(&self) -> &Category {
+		&self.categories.get(self.current).unwrap()
+	}
 
-		for (best, new) in self.best_splits.iter_mut().zip(run.splits.iter()) {
-			if *new > *best {
-				*best = *new;
-			}
+	fn current_mut(&mut self) -> &mut Category {
+		&mut self.categories[self.current]
+	}
+
+	pub fn push(&mut self, name: String, mode: Gamemode, db: &Database) -> Result<(), ZeroError> {
+		let id = db.insert_new_category(name.clone(), mode)?;
+		self.categories.push(Category { name, mode, id });
+		Ok(())
+	}
+
+	pub fn index(&self, index: usize) -> Option<&Category> {
+		self.categories.get(index)
+	}
+
+	pub fn len(&self) -> usize {
+		self.categories.len()
+	}
+
+	/// Populate the CategoryManager with data from the database
+	pub fn load(&mut self, db: &Database) -> Result<(), ZeroError> {
+		self.categories = db.get_categories()?;
+		Ok(())
+	}
+
+	pub fn delete_current(&mut self, db: &Database) -> Result<usize, ZeroError> {
+		if self.categories.len() > 1 {
+			db.delete_category(self.categories.remove(self.current))
+				.map_err(ZeroError::DatabaseError)
+		} else {
+			Err(ZeroError::Illegal)
 		}
+	}
+
+	pub fn rename_current(&mut self, db: &Database, new_name: String) -> Result<usize, ZeroError> {
+		self.current_mut().name = new_name.clone();
+		db.rename_category(self.current(), new_name)
+			.map_err(ZeroError::DatabaseError)
+	}
+
+	/// Sets the current selected category by index.
+	/// Returns true if the category changed
+	pub fn set_current(&mut self, new_idx: usize, db: &Database) -> Result<bool, ZeroError> {
+		if new_idx == self.current {
+			return Ok(false);
+		} else if new_idx >= self.categories.len() {
+			return Err(ZeroError::CategoryOutOfRange);
+		}
+		self.current = new_idx;
+		self.refresh_comparison(db)?;
+		self.refresh_golds(db)?;
+
+		Ok(true)
+	}
+
+	pub fn get_comparison(&self) -> &Vec<i32> {
+		if self.comparison_cache.len() == 0 {
+			panic!()
+		}
+		&self.comparison_cache
+	}
+
+	pub fn get_golds(&self) -> &Vec<i32> {
+		if self.golds_cache.len() == 0 {
+			panic!()
+		}
+		&self.golds_cache
+	}
+
+	pub fn refresh_caches(&mut self, db: &Database) -> Result<(), ZeroError> {
+		self.refresh_comparison(db)?;
+		self.refresh_golds(db)
+	}
+
+	fn refresh_comparison(&mut self, db: &Database) -> Result<(), ZeroError> {
+		self.comparison_cache = match db.get_pb_run(self) {
+			Ok((scores, _, mode)) if mode == self.current().mode => scores,
+			Ok(_) => return Err(ZeroError::DifficultyMismatch),
+			Err(rusqlite::Error::QueryReturnedNoRows) => vec![0; self.current().mode.splits()],
+			Err(e) => return Err(ZeroError::DatabaseError(e)),
+		};
+		Ok(())
+	}
+
+	fn refresh_golds(&mut self, db: &Database) -> Result<(), ZeroError> {
+		self.golds_cache = match db.get_gold_splits(self) {
+			Ok(scores) => scores,
+			Err(rusqlite::Error::QueryReturnedNoRows) => vec![0; self.current().mode.splits()],
+			Err(e) => return Err(ZeroError::DatabaseError(e)),
+		};
+		Ok(())
+	}
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct Category {
+	name: String,
+	mode: Gamemode,
+	id: i64,
+}
+
+#[derive(Debug)]
+#[non_exhaustive]
+#[allow(dead_code)]
+enum ZeroError {
+	Illegal,
+	DatabaseError(rusqlite::Error),
+	RunInactive,
+	DifficultyMismatch,
+	SplitOutOfRange,
+	CategoryOutOfRange,
+	IOError(std::io::Error),
+	TOMLError(toml::de::Error),
+	StaticAlreadyInit,
+	ReqwestError(reqwest::Error),
+	ParseError,
+	ConfigError(String),
+}
+
+impl From<reqwest::Error> for ZeroError {
+	fn from(value: reqwest::Error) -> Self {
+		ZeroError::ReqwestError(value)
+	}
+}
+
+impl From<rusqlite::Error> for ZeroError {
+	fn from(value: rusqlite::Error) -> Self {
+		ZeroError::DatabaseError(value)
+	}
+}
+
+impl From<std::io::Error> for ZeroError {
+	fn from(value: std::io::Error) -> Self {
+		ZeroError::IOError(value)
+	}
+}
+
+impl From<toml::de::Error> for ZeroError {
+	fn from(value: toml::de::Error) -> Self {
+		ZeroError::TOMLError(value)
 	}
 }

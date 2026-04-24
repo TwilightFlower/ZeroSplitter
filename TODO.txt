@@ -1,0 +1,14 @@
+Add deleting categories
+Rework the pop up menus
+Add log file and remove terminal window
+Make it more clear that importing uses relative scores or make it accept either
+Fix the reset stage/full reset split detection
+
+Extract functionality from UI
+    Pull UI state (comparisons, toggles) into single top-level child struct
+    Ui modifies state via self access/reads from state
+    no DB calls in UI - all data accessed via get-or-insert cache in UI state struct
+
+RunData {SplitData} struct
+    Get all run/split data through a central channel that gets all data
+    Pare down data as needed later

@@ -100,6 +100,17 @@ fn get_frame_data() -> FrameData {
 	let stage_p1 = read_var(c"stage_one").unwrap().value as u8;
 	let stage_p2 = read_var(c"stage_two").unwrap().value as u8;
 	let stage = stage_p1.max(stage_p2);
+	let realm = read_var(c"realm").unwrap().value as u8;
+	let checkpoint_sub = read_var(c"checkpoint_sub").unwrap().value as u8;
+	let timer_wave = read_var(c"timer_wave").unwrap().value as u32;
+	let multiplier_one = read_var(c"multiplier_one").unwrap().value as u32;
+	let pattern_rank = read_var(c"pattern_rank").unwrap().value as f32;
+	let dynamic_rank = read_var(c"dynamic_rank").unwrap().value as f32;
+	let stage_current = read_var(c"stage_current").unwrap().value as u8;
+	let timer_wave_frames = read_var(c"timer_wave_frames").unwrap().value as u8;
+	let timer_wave_hotframes = read_var(c"timer_wave_hotframes").unwrap().value as u32;
+	let timer_wave_bonus = read_var(c"timer_wave_bonus").unwrap().value as u32;
+	let special_mode = read_var(c"special_mode").unwrap().value as u8;
 	FrameData {
 		score_p1: score_p1 as i32,
 		score_p2: score_p2 as i32,
@@ -107,6 +118,18 @@ fn get_frame_data() -> FrameData {
 		game_loop,
 		checkpoint,
 		difficulty,
+		realm,
+		checkpoint_sub,
+		timer_wave,
+		multiplier_one,
+		pattern_rank,
+		dynamic_rank,
+		stage_current,
+		timer_wave_frames,
+		timer_wave_hotframes,
+		timer_wave_bonus,
+		special_mode,
+		_padding: 0
 	}
 }
 
