@@ -240,7 +240,9 @@ impl Database {
 
 	fn migrate(&self, schema_version: i32) {
 		println!("Migrating database from {schema_version} to {CURRENT_SCHEMA_VERSION}");
-		self.conn.execute(&format!("VACUUM INTO \"backup_{schema_version}.db3\""), ()).unwrap();
+		self.conn
+			.execute(&format!("VACUUM INTO \"backup_{schema_version}.db3\""), ())
+			.unwrap();
 		self.conn.execute("BEGIN TRANSACTION", ()).unwrap();
 
 		let mut current_schema = schema_version;
@@ -333,7 +335,7 @@ impl Database {
 				WHERE ROWID IN (
 				SELECT runs.ROWID
 				FROM splits JOIN runs ON splits.run_id = runs.id
-				WHERE split_num = 0 AND score > 30000 AND final = 1
+				WHERE split_num = 0 AND time_frames > 2000 AND final = 1
 				)",
 		)
 	}
